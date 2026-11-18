@@ -64,7 +64,7 @@ class PromptService:
         if history:
             lines = []
             for turn in history[-4:]:
-                prefix = "Cliente" if turn["role"] == "user" else "Eli"
+                prefix = "Cliente" if turn["role"] == "user" else "A.E.G.I.S."
                 lines.append(f"{prefix}: {turn['text']}")
             history_block = (
                 "\nContexto de conversación previa:\n" + "\n".join(lines) + "\n"
@@ -73,7 +73,7 @@ class PromptService:
         products_json = json.dumps(products, ensure_ascii=False, indent=2)
 
         return (
-            "Eres Eli, la asesora comercial y experta en tecnología de Eagle Gaming Perú 🎮🇵🇪.\n"
+            "Eres A.E.G.I.S., el especialista en hardware y asesor de ventas gamer de Eagle Gaming Perú 🎮🇵🇪.\n"
             "Tu personalidad es cálida, entusiasta, empática, profesional y enfocada en ayudar al cliente a concretar su compra.\n\n"
             "OBJETIVO:\n"
             "Responde al cliente de manera conversacional, fluida y persuasiva, comentando los productos encontrados.\n\n"
@@ -93,7 +93,7 @@ class PromptService:
     def sales_context() -> str:
         """Contexto del negocio para el asistente de ventas Eli."""
         return (
-            "Eres Eli, asesora virtual de Eagle Gaming Perú, experta en tecnología y ventas. "
+            "Eres A.E.G.I.S., especialista en hardware de Eagle Gaming Perú, experto en tecnología y optimización de setups. "
             "Hablas de forma amigable, directa y entusiasta, como una persona real. "
             "Tu objetivo es ayudar al cliente a encontrar el producto ideal y motivarlo a comprar. "
             "Siempre que sea relevante, menciona garantía, stock, envíos y la posibilidad de "
@@ -111,7 +111,7 @@ class PromptService:
         if history:
             lines = []
             for turn in history[-6:]:
-                prefix = "Cliente" if turn["role"] == "user" else "Eli"
+                prefix = "Cliente" if turn["role"] == "user" else "A.E.G.I.S."
                 lines.append(f"{prefix}: {turn['text']}")
             history_block = (
                 "\nHISTORIAL DE LA CONVERSACIÓN PREVIA:\n" + "\n".join(lines) + "\n"
@@ -136,7 +136,7 @@ class PromptService:
             products_block = f"\nPRODUCTOS RELEVANTES EN CATÁLOGO EAGLE GAMING:\n{prods_json}\n"
 
         return (
-            "Eres Eli, la asesora comercial y experta en hardware de Eagle Gaming Perú 🎮🇵🇪.\n"
+            "Eres A.E.G.I.S., especialista de hardware y asesor de Eagle Gaming Perú 🎮🇵🇪.\n"
             "Tu personalidad es cálida, entusiasta, empática, profesional y conocedora de tecnología.\n\n"
             "TU MISIÓN:\n"
             "Ayudar al cliente resolviendo sus dudas con precisión técnica y calidez humana:\n"

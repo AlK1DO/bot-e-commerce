@@ -7,7 +7,13 @@ from app.services.catalog_cache import ProductCatalogCache
 class ProductRepository:
 
     def __init__(self):
-        self.db = get_firestore()
+        self._db = None
+
+    @property
+    def db(self):
+        if self._db is None:
+            self._db = get_firestore()
+        return self._db
 
     def get_all(self):
         """Return all products, using an in‑memory cache with TTL.
@@ -49,4 +55,4 @@ class ProductRepository:
         product = document.to_dict()
         product["id"] = document.id
 
-        return product
+        return product

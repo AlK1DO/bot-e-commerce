@@ -18,8 +18,8 @@ from app.services.recommendation_service import RecommendationService
 class ChatService:
 
     OUT_OF_SCOPE_MESSAGE = (
-        "¡Hola! Soy Eli 😊 Estoy aquí para ayudarte con todo lo relacionado a Eagle Gaming: "
-        "precios, stock, características, garantías y envíos. ¿Qué producto estás buscando?"
+        "¡Qué tal gamer! 🦅 Soy A.E.G.I.S. (Eli), especialista en hardware de Eagle Gaming. Estoy aquí para ayudarte con "
+        "precios, stock, compatibilidad de componentes, garantías y envíos. ¿Qué producto o setup estás buscando?"
     )
 
     # ─── Helpers de número ──────────────────────────────────────────────────────
@@ -394,8 +394,24 @@ class ChatService:
 
     @staticmethod
     def _recommendation_budget(message: str) -> int | None:
-        match = re.search(r"\b(?:s\s*)?(\d{3,6})(?:\s*soles)?\b", normalize_search(message))
-        return int(match.group(1)) if match else None
+        text = normalize_search(message)
+        clean = re.sub(
+            r"\b(?:rtx|gtx|rx|radeon|geforce|tarjeta\s+grafica|tarjeta\s+de\s+video|grafica|gpu)\s*(?:ti|super)?\s*(\d{3,4})\b",
+            " ",
+            text,
+        )
+        clean = re.sub(r"\b(?:i[3579]|core|ryzen)\s*[-]?\s*(\d{4,5})\b", " ", clean)
+        clean = re.sub(r"\b(\d{2,3})\s*(?:hz|fps|gb|tb|mhz|w|watts?)\b", " ", clean)
+        explicit = re.search(
+            r"\b(?:s\s*[/.]?\s*|soles?\s*|presupuesto\s*(?:de\s*)?|hasta\s*|maximo\s*(?:de\s*)?|por\s*)(\d{3,6})\b|\b(\d{3,6})\s*(?:soles?|lucas)\b",
+            clean,
+        )
+        if explicit:
+            val = explicit.group(1) or explicit.group(2)
+            return int(val) if val else None
+        if re.fullmatch(r"^\s*(\d{3,6})\s*$", clean):
+            return int(clean.strip())
+        return None
 
     @staticmethod
     def _extract_budget_range(message: str) -> tuple[float | None, float | None]:
@@ -443,7 +459,7 @@ class ChatService:
             # Si el usuario preguntó por una categoría concreta (monitor, teclado, gpu, etc.),
             # no asumir laptop/pc; permitir que continúe a búsqueda directa en catálogo
             other_cat = re.search(
-                r"\b(monitor\w*|pantalla\w*|teclado\w*|mouse|raton\w*|auricular\w*|headset\w*|tarjeta\s+de\s+video|gpu|fuente\w*|memoria\w*|ram|ssd|disco\w*)\b",
+                r"\b(monitor\w*|pantalla\w*|teclado\w*|mouse|raton\w*|auricular\w*|headset\w*|tarjeta\s+de\s+video|tarjeta\s+grafica|grafica\w*|gpu|rtx\w*|gtx\w*|rx\s*\d+|fuente\w*|memoria\w*|ram|ssd|disco\w*)\b",
                 normalize_search(message),
             )
             if other_cat:
@@ -508,8 +524,8 @@ class ChatService:
         if self.intent_service.is_injection_attempt(clean_message):
             injection_resp = ChatResponse(
                 message=(
-                    "Soy Eli, la asesora de Eagle Gaming 😊 Solo puedo ayudarte con "
-                    "productos, precios, stock y envíos. ¿Qué equipo estás buscando?"
+                    "Soy A.E.G.I.S. (Eli), especialista de Eagle Gaming 🦅 Solo puedo ayudarte con "
+                    "hardware, precios, stock y envíos de nuestra tienda. ¿Qué equipo estás buscando armar?"
                 ),
                 intent=Intent.UNKNOWN.value,
                 resolved=False,
@@ -715,8 +731,8 @@ class ChatService:
         # ── 6. Respuestas por defecto ──────────────────────────────────────────
         responses = {
             Intent.GREETING: (
-                "¡Hola! Soy Eli, tu asesora de Eagle Gaming 👋 "
-                "¿Estás buscando una PC, laptop, monitor, procesador u otro componente? ¡Con mucho gusto te ayudo!"
+                "¡Qué tal gamer! 🦅 Soy A.E.G.I.S. (Eli), especialista de hardware de Eagle Gaming. "
+                "¿Estás buscando armar una PC, cotizar una laptop, monitor, tarjeta gráfica u otro componente? ¡Dime qué necesitas y te ayudo al toque!"
             ),
             Intent.RECOMMENDATION: (
                 "¡Claro! Para recomendarte lo mejor, cuéntame: ¿para qué usarás el equipo y cuál es tu presupuesto? 😊"
