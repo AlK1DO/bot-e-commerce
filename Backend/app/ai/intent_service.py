@@ -72,9 +72,10 @@ class IntentService:
 
     # Una intención principal por mensaje. El orden resuelve consultas mixtas.
     RULES = (
-        (Intent.HUMAN_SUPPORT,   r"\b(asesor(?:a|es|as)?|humanos?|personas?|agentes?|soporte|whatsapp|wsp|contacto|telefono|celular|llamar)\b|\b(?:hablar|comunicar\w*)\s+con\s+(?:un|una|alguien|humano|asesor)\b|\batencion\s+al\s+cliente\b"),
+        (Intent.HUMAN_SUPPORT,   r"\b(asesor(?:a|es|as)?|humanos?|personas?|agentes?|soporte|whatsapp|wsp|contacto|telefono|celular|llamar)\b|\b(?:hablar|comunicar\w*)\s+con\s+(?:un|una|alguien|humano|asesor)\b|\batencion\s+al\s+cliente\b|\b(reclamo\w*|queja\w*|devolucion\w*|devolver|reembolso\w*|fallad\w*|falla\s+de\s+fabrica|producto\s+defectuoso|cambio\s+de\s+producto|libro\s+de\s+reclamaciones|estafa\w*|inconveniente\w*)\b|\b(por\s+mayor|al\s+por\s+mayor|corporativ\w*|lote\s+de\s+pcs?|descuento\s+(?:por\s+volumen|especial|adicional|al\s+por\s+mayor)|negociar\s+precio|cotizacion\s+corporativa|licitacion\w*)\b|\b(mas\s+info\w*|informacion\s+personalizada|atencion\s+personalizada)\b"),
         (Intent.COMMERCIAL_INFO, r"\b(envio\w*|despacho\w*|delivery|recojo\w*|retiro|horario\w*|ubicacion\w*|direccion\w*|sector|paqueteria\w*|courier|dni|mercado libre|olva|flex)\b"),
         (Intent.BUILD_PC,        r"\b(arma\w*\s+(?:tu|mi|una|su)\s+pc|armar\s+pc|como\s+armar|armo\s+mi\s+pc|pc\s+personaliz\w*|configura\w*\s+pc|construi\w*\s+pc|quiero\s+armar|ensambla\w*)\b"),
+        (Intent.PC_CATALOG,      r"\b(catalogos?\s+de\s+pcs?|catalogos?\s+de\s+computadoras?|catalogo\s+pc|ver\s+catalogos?|catalogo\s+completo|gama\s+de\s+pcs?|lineas?\s+de\s+pcs?|pcs?\s+completas?|computadoras?\s+completas?|pcs?\s+armada\w*|computadoras?\s+armada\w*)\b|\b(pcs?\s+(?:completa\s+|armada\s+)?(?:de\s+|para\s+)?(?:gamer\w*|gaming|oficina\w*|office|ingenieria\w*|diseno))\b"),
         (Intent.COMPARISON,      r"\b(compara\w*|diferencia\w*|vs|versus)\b|\bcual es mejor\b|\bque me conviene mas\b"),
         (Intent.WARRANTY,        r"\b(garantia|garantias)\b"),
         (Intent.RECOMMENDATION,  r"\b(recomienda\w*|recomendacion\w*|aconseja\w*|presupuesto)\b|\bcual me conviene\b"),

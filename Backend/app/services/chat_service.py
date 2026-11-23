@@ -48,13 +48,22 @@ class ChatService:
         return " · ".join(details[:2]) or None
 
     def _to_product_summary(self, product: dict) -> ProductSummary:
+        prod_id = str(product.get("id") or "")
+        # En el frontend de Eagle Gaming, la ficha de cada producto se encuentra en /producto/:id
+        product_url = f"/producto/{prod_id}" if prod_id else None
+
+        # Resolver URL de imagen si está presente
+        image = product.get("url") or product.get("imagen") or product.get("url1")
+        image_url = str(image).strip() if (isinstance(image, str) and (image.startswith("http") or image.startswith("/"))) else None
+
         return ProductSummary(
-            id=str(product["id"]),
+            id=prod_id,
             name=product.get("titulo") or "Producto sin título",
             summary=self._product_summary(product),
             price=self._number(product.get("precio")),
             stock=self._number(product.get("stock"), integer=True),
-            product_url=product.get("url") or None,
+            image_url=image_url,
+            product_url=product_url,
         )
 
     # ─── Constructor ────────────────────────────────────────────────────────────
@@ -86,20 +95,22 @@ class ChatService:
     @staticmethod
     def _generate_quick_replies(intent: Intent, has_products: bool) -> list[str]:
         if intent == Intent.GREETING:
-            return ["Laptops gamer", "PCs completas", "Monitores 144Hz", "Envíos a provincia"]
+            return ["🎮 Catálogos de PCs", "🔥 Laptops gamer", "🛠️ Arma tu PC", "📦 Envíos a provincia"]
+        if intent == Intent.PC_CATALOG:
+            return ["🎮 PC Completa Gamer", "💼 PC Completa Oficina", "⚙️ PC Completa Ingeniería"]
         if intent == Intent.COMMERCIAL_INFO:
-            return ["¿Tienen tienda física?", "¿Cómo hago el pago?", "Ver laptops", "Ver PCs"]
+            return ["¿Tienen tienda física?", "¿Cómo hago el pago?", "🎮 Catálogos de PCs", "Ver laptops"]
         if intent == Intent.RECOMMENDATION:
-            return ["Presupuesto de S/ 2500", "Presupuesto de S/ 3500", "Laptops para estudio", "PC Gamer"]
+            return ["Presupuesto de S/ 2500", "Presupuesto de S/ 3500", "🎮 PC Gamer", "Laptops para estudio"]
         if intent == Intent.COMPARISON:
             return ["Ver precios", "¿Tienen stock?", "¿Tienen garantía?"]
         if intent == Intent.BUILD_PC:
             return ["Ver procesadores", "Ver tarjetas de video", "Ver memorias RAM", "Hablar con asesor"]
         if intent == Intent.HUMAN_SUPPORT:
-            return ["Ver laptops", "Ver PCs armadas", "Arma tu PC", "Hacer otra consulta"]
+            return ["📱 Abrir WhatsApp", "🎮 Catálogos de PCs", "🛠️ Arma tu PC", "Ver laptops"]
         if has_products:
             return ["¿Cuál es el costo de envío?", "¿Tienen garantía?", "¿Cómo se paga?"]
-        return ["Laptops", "PCs armadas", "Procesadores", "Monitores"]
+        return ["🎮 Catálogos de PCs", "Laptops", "Procesadores", "Monitores"]
 
     # ─── Respuestas del catálogo ────────────────────────────────────────────────
 
@@ -504,6 +515,129 @@ class ChatService:
             quick_replies=["¿Cómo se paga?", "¿Hacen envíos a provincia?", "¿Tienen garantía?"],
         )
 
+    # ─── Catálogos de PCs Segmentados ──────────────────────────────────────────
+
+    def _get_pcs_by_subcategory(self, subcategory_type: str, limit: int = 10) -> list[dict]:
+        self._ensure_product_service()
+        all_products = self.product_service.repository.get_all()
+        target = subcategory_type.lower()
+        matches = []
+
+        for p in all_products:
+            cat = str(p.get("categoria") or "").lower()
+            subcat = str(p.get("subcategoria") or "").lower()
+            titulo = str(p.get("titulo") or "").lower()
+
+            # Debe ser una PC Completa / ensamble
+            is_pc = (
+                "pc" in cat or "completa" in cat or "combo" in cat
+                or "pc" in subcat or "computadora" in subcat
+                or "pc" in titulo or "computadora" in titulo
+            )
+            if not is_pc:
+                continue
+
+            # Descartar partes sueltas si por error vienen catalogadas como pc
+            if any(part in titulo for part in ("tarjeta de video", "fuente de poder", "memoria ram", "cooler", "mouse pad", "teclado gamer")):
+                if not any(combo in titulo for combo in ("pc gamer", "pc completa", "computadora", "combo")):
+                    continue
+
+            if target == "gamer":
+                if any(k in subcat for k in ("gamer", "gaming")) or any(k in titulo for k in ("gamer", "gaming", "rtx", "gtx", "rx ")):
+                    matches.append(p)
+            elif target == "oficina":
+                if any(k in subcat for k in ("oficina", "office")) or any(k in titulo for k in ("oficina", "office", "hogar", "estudio", "core i3", "core i5")):
+                    matches.append(p)
+            elif target == "ingenieria":
+                if any(k in subcat for k in ("ingenieria", "ingenierias", "diseno")) or any(k in titulo for k in ("ingenieria", "ingenierias", "render", "3d", "workstation", "ryzen 7", "ryzen 9", "core i7", "core i9")):
+                    matches.append(p)
+
+        # Si hay menos del límite con filtros estrictos, completar con PCs generales del catálogo
+        if len(matches) < limit:
+            for p in all_products:
+                if p in matches:
+                    continue
+                cat = str(p.get("categoria") or "").lower()
+                subcat = str(p.get("subcategoria") or "").lower()
+                titulo = str(p.get("titulo") or "").lower()
+                if "pc completa" in cat or "pc completa" in subcat or ("pc" in cat and "completa" in subcat):
+                    matches.append(p)
+                if len(matches) >= limit:
+                    break
+
+        return matches[:limit]
+
+    def _handle_pc_catalog(self, message: str, session_id: str | None = None) -> ChatResponse:
+        norm = normalize_search(message)
+
+        # Detectar si solicitó una subcategoría específica
+        is_gamer = bool(re.search(r"\b(gamer\w*|gaming|juegos?|jugar)\b", norm))
+        is_oficina = bool(re.search(r"\b(oficina\w*|office|trabajo|ofimatica|estudio|contabilidad)\b", norm))
+        is_ingenieria = bool(re.search(r"\b(ingenieria\w*|diseno|arquitectura|autocad|render\w*|solidworks|3d)\b", norm))
+
+        # Si no seleccionó una específica, mostrar el menú con las 3 opciones
+        if not (is_gamer or is_oficina or is_ingenieria):
+            menu_msg = (
+                "¡Excelente elección! 🦅 En **Eagle Gaming** contamos con 3 líneas especializadas de **PCs Completas** ensambladas, testeadas con pruebas de estrés y listas para jugar o trabajar:\n\n"
+                "🎮 **1. PC Completa Gamer**: Diseñadas para máximo rendimiento en juegos competitivos y AAA, altas tasas de FPS y tarjetas gráficas dedicadas NVIDIA GeForce RTX / GTX.\n\n"
+                "💼 **2. PC Completa Oficina**: Equipos rápidos, confiables y silenciosos para productividad empresarial, teletrabajo, ofimática y multitarea fluida con discos NVMe.\n\n"
+                "⚙️ **3. PC Completa Ingeniería**: Ensambles de alto poder de cómputo con procesadores multi-núcleo y abundante memoria para modelado 3D, AutoCAD, Revit, SolidWorks y renderizado intensivo.\n\n"
+                "¿Cuál de estos catálogos te gustaría explorar? Haz clic en una opción abajo para ver hasta 10 de nuestras mejores configuraciones:"
+            )
+            return ChatResponse(
+                message=menu_msg,
+                intent=Intent.PC_CATALOG.value,
+                resolved=False,
+                products=[],
+                quick_replies=["🎮 PC Completa Gamer", "💼 PC Completa Oficina", "⚙️ PC Completa Ingeniería"],
+            )
+
+        # Subcategoría específica
+        if is_gamer:
+            subcat_key = "gamer"
+            category_title = "PC Completa Gamer"
+            icon = "🎮🔥"
+            desc = "configuraciones optimizadas para jugar al máximo nivel con alta tasa de cuadros y gráficos dedicados."
+            switch_replies = ["💼 Ver PCs de Oficina", "⚙️ Ver PCs de Ingeniería", "🛠️ Arma tu PC", "Hablar con asesor"]
+        elif is_oficina:
+            subcat_key = "oficina"
+            category_title = "PC Completa Oficina"
+            icon = "💼⚡"
+            desc = "equipos confiables, rápidos y eficientes para oficina, tareas administrativas y trabajo diario."
+            switch_replies = ["🎮 Ver PCs Gamer", "⚙️ Ver PCs de Ingeniería", "🛠️ Arma tu PC", "Hablar con asesor"]
+        else:
+            subcat_key = "ingenieria"
+            category_title = "PC Completa Ingeniería y Diseño"
+            icon = "⚙️📐"
+            desc = "ensambles de alto rendimiento para modelado 3D, arquitectura, cálculo y renderizado intensivo."
+            switch_replies = ["🎮 Ver PCs Gamer", "💼 Ver PCs de Oficina", "🛠️ Arma tu PC", "Hablar con asesor"]
+
+        products = self._get_pcs_by_subcategory(subcat_key, limit=10)
+        summaries = [self._to_product_summary(p) for p in products]
+
+        if session_id and products:
+            self.context_service.set_last_products(session_id, products)
+
+        count = len(summaries)
+        if count > 0:
+            header_msg = (
+                f"¡Aquí tienes nuestro catálogo de **{category_title}**! {icon}\n\n"
+                f"Encontré {count} opciones destacadas de {desc} Todas cuentan con garantía oficial de Eagle Gaming y componentes certificados.\n\n"
+                f"👉 Haz clic en **\"Ver Ficha Técnica\"** en cualquiera de las opciones para ver sus componentes al detalle o comprarla directamente en la web."
+            )
+        else:
+            header_msg = (
+                f"Por el momento no contamos con stock inmediato registrado para **{category_title}**, pero podemos cotizarte y ensamblarte una a tu medida en nuestra sección **Arma tu PC** o comunicarte con un asesor."
+            )
+
+        return ChatResponse(
+            message=header_msg,
+            intent=Intent.PC_CATALOG.value,
+            resolved=count > 0,
+            products=summaries,
+            quick_replies=switch_replies,
+        )
+
     # ─── Proceso principal ──────────────────────────────────────────────────────
 
     async def process_message(
@@ -596,27 +730,70 @@ class ChatService:
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 3b. Asesor humano / WhatsApp ──────────────────────────────────────
+        # ── 3b. Catálogos de PCs (Gamer, Oficina, Ingeniería) ─────────────────
+        if intent == Intent.PC_CATALOG:
+            resp = self._handle_pc_catalog(clean_message, session_id=session_id)
+            self.context_service.add_turn(session_id, "assistant", resp.message)
+            self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
+            return resp
+
+        # ── 3c. Asesor humano / Derivación al personal (WhatsApp) ──────────────
         if intent == Intent.HUMAN_SUPPORT:
             from urllib.parse import quote
             from app.core.config import settings
             phone = settings.WHATSAPP_NUMBER
-            default_text = quote("Hola Eagle Gaming Perú, estuve consultando en la web y deseo comunicarme con un asesor.")
-            wa_link = f"https://wa.me/{phone}?text={default_text}"
-            support_msg = (
-                f"¡Con gusto te comunico con un asesor humano! 👨‍💻💬\n\n"
-                f"Puedes escribir directamente a nuestro WhatsApp oficial al **986 638 034**:\n"
-                f"👉 [Iniciar chat en WhatsApp]({wa_link})\n\n"
-                f"Nuestro horario de atención es de Lunes a Sábado de 9:00 am a 7:00 pm. "
-                f"¿O prefieres que te ayude a buscar algún producto mientras tanto? 😊"
-            )
+            norm = normalize_search(clean_message)
+
+            is_reclamo = bool(re.search(
+                r"\b(reclamo\w*|queja\w*|devolucion\w*|devolver|reembolso\w*|fallad\w*|falla\s+de\s+fabrica|producto\s+defectuoso|cambio\s+de\s+producto|libro\s+de\s+reclamaciones|estafa\w*|inconveniente\w*)\b",
+                norm,
+            ))
+            is_negociacion = bool(re.search(
+                r"\b(por\s+mayor|al\s+por\s+mayor|corporativ\w*|lote\s+de\s+pcs?|descuento\s+(?:por\s+volumen|especial|adicional|al\s+por\s+mayor)|negociar\s+precio|cotizacion\s+corporativa|licitacion\w*)\b",
+                norm,
+            ))
+
+            if is_reclamo:
+                wa_text = quote("Hola Eagle Gaming Perú, necesito comunicarme con atención al cliente sobre un reclamo/soporte de mi compra.")
+                wa_link = f"https://wa.me/{phone}?text={wa_text}"
+                support_msg = (
+                    "Lamentamos mucho cualquier inconveniente con tu producto o compra 🛡️. En Eagle Gaming la satisfacción y tranquilidad de nuestros clientes es nuestra prioridad absoluta.\n\n"
+                    "Para darte una solución rápida, personalizada y gestionar tu caso con nuestro equipo de postventa y soporte técnico, por favor comunícate a nuestro canal oficial de WhatsApp:\n\n"
+                    f"📱 **WhatsApp Oficial de Atención:** [Contactar al 986 638 034]({wa_link})\n"
+                    "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
+                    "Por favor ten a la mano tu número de comprobante o pedido para atenderte al instante."
+                )
+                quick_replies = ["📱 Abrir WhatsApp", "🎮 Catálogos de PCs", "🛠️ Arma tu PC", "Ver garantía"]
+            elif is_negociacion:
+                wa_text = quote("Hola Eagle Gaming Perú, quisiera solicitar una cotización por mayor / negociación especial para mi empresa o proyecto.")
+                wa_link = f"https://wa.me/{phone}?text={wa_text}"
+                support_msg = (
+                    "¡Excelente! Para compras por volumen, cotizaciones corporativas o negociaciones de precios especiales para empresas y proyectos 💼, nuestro equipo de **Ventas Corporativas** te brindará atención personalizada y precios preferenciales.\n\n"
+                    "Escríbenos directamente vía WhatsApp:\n\n"
+                    f"📱 **WhatsApp Ventas Corporativas:** [Contactar al 986 638 034]({wa_link})\n"
+                    "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
+                    "Envíanos la lista de componentes o equipos requeridos y te prepararemos una proforma formal de inmediato."
+                )
+                quick_replies = ["📱 Abrir WhatsApp", "🎮 Ver PCs Gamer", "💼 Ver PCs Oficina", "⚙️ Ver PCs Ingeniería"]
+            else:
+                wa_text = quote("Hola Eagle Gaming Perú, estuve consultando en la web y deseo comunicarme con un asesor para más información personalizada.")
+                wa_link = f"https://wa.me/{phone}?text={wa_text}"
+                support_msg = (
+                    "¡Con gusto te comunico con un asesor humano! 👨‍💻💬\n\n"
+                    "Si deseas atención personalizada, resolver dudas avanzadas sobre tu compra o coordinar un pedido especial, escríbenos a nuestro WhatsApp oficial:\n\n"
+                    f"📱 **WhatsApp Oficial:** [Iniciar chat al 986 638 034]({wa_link})\n"
+                    "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
+                    "¿O prefieres que te ayude a buscar algún producto en la web mientras tanto? 😊"
+                )
+                quick_replies = ["📱 Abrir WhatsApp", "🎮 Catálogos de PCs", "🛠️ Arma tu PC", "📦 Envíos y Garantía"]
+
             self.context_service.add_turn(session_id, "assistant", support_msg)
             resp = ChatResponse(
                 message=support_msg,
                 intent=Intent.HUMAN_SUPPORT.value,
                 resolved=True,
                 products=[],
-                quick_replies=self._generate_quick_replies(Intent.HUMAN_SUPPORT, False),
+                quick_replies=quick_replies,
             )
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp

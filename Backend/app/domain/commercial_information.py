@@ -5,7 +5,13 @@ Actualiza este archivo cuando la tienda confirme el dato operativo.
 """
 
 from dataclasses import dataclass
-from enum import StrEnum
+try:
+    from enum import StrEnum
+except ImportError:
+    from enum import Enum
+
+    class StrEnum(str, Enum):
+        pass
 
 from app.domain.search_normalizer import normalize_search
 

@@ -61,9 +61,9 @@ def _fields_for(term: str) -> tuple[str, ...]:
         return ("almacenamiento", "titulo")
     if re.fullmatch(r"\d+hz", term):
         return ("pantalla", "titulo")
-    if term in {"laptop", "monitor", "teclado", "mouse", "audifono", "procesador"}:
-        return ("categoria", "titulo")
-    return ("titulo", "marca", "modelo", "categoria")
+    if term in {"laptop", "monitor", "teclado", "mouse", "audifono", "procesador", "pc"}:
+        return ("categoria", "subcategoria", "titulo")
+    return ("titulo", "marca", "modelo", "categoria", "subcategoria")
 
 
 def matches_search(product: dict, query: str) -> bool:
@@ -72,9 +72,14 @@ def matches_search(product: dict, query: str) -> bool:
     for term in terms:
         if term == "pc completa":
             category = normalize_search(product.get("categoria"))
+            subcat = normalize_search(product.get("subcategoria"))
             title = normalize_search(product.get("titulo"))
-            if category != "pc completa" and not re.match(
-                r"^(?:pc completa\b|computadora\b|computador\b|ordenador\b|pc\s+(?:gamer|gaming)\b)", title
+            if (
+                "pc completa" not in category
+                and "pc completa" not in subcat
+                and not re.match(
+                    r"^(?:pc completa\b|computadora\b|computador\b|ordenador\b|pc\s+(?:gamer|gaming)\b)", title
+                )
             ):
                 return False
             continue
