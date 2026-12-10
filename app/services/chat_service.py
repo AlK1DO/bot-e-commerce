@@ -176,7 +176,16 @@ class ChatService:
                 quick_replies=self._generate_quick_replies(intent, False),
             )
         self._ensure_product_service()
-        products = self.product_service.search_products(ProductFilters(texto=query))
+        p_min, p_max = (None, None)
+        if intent == Intent.RECOMMENDATION:
+            p_min, p_max = self._extract_budget_range(message)
+            if p_min is None and p_max is None:
+                single_budget = self._recommendation_budget(message)
+                if single_budget is not None:
+                    p_max = float(single_budget)
+        products = self.product_service.search_products(
+            ProductFilters(texto=query, precio_min=p_min, precio_max=p_max)
+        )
         if not products:
             return ChatResponse(
                 message=f"No encontré resultados para '{query}'. Prueba con la marca, modelo o categoría. ¡Puedo ayudarte a buscar de otra forma!",
@@ -274,32 +283,81 @@ class ChatService:
                 if found and found[0] not in candidates:
                     candidates.append(found[0])
 
-        if len(candidates) < 2:
+        if not candidates:
             # Intentamos buscar todos los productos coincidentes con la consulta completa
             full_query = self.intent_service.extract_product_query(message)
-            candidates = self.product_service.search_products(ProductFilters(texto=full_query))[:2]
+            if full_query:
+                candidates = self.product_service.search_products(ProductFilters(texto=full_query))[:2]
 
         if session_id and candidates:
             self.context_service.set_last_products(session_id, candidates)
         summaries = [self._to_product_summary(p) for p in candidates]
-        fallback_msg = (
-            f"Comparativa entre opciones: encontré {len(summaries)} productos para comparar. "
-            "Revisa sus fichas y precios a continuación para ver cuál se ajusta mejor a tus necesidades 🎮."
-            if summaries else "Indícame los dos modelos o componentes que te gustaría comparar (ej: RTX 4060 vs RTX 3060)."
-        )
 
-        natural_msg = await self._synthesize_llm_response(
-            user_message=message,
-            intent=Intent.COMPARISON.value,
-            products=candidates,
-            history=history,
-        )
+        # Si hay 0 productos concretos, consultar primero si aplica asesor técnico (ej. IPS vs VA, DDR4 vs DDR5)
+        if not candidates and self.hardware_advisor.is_technical_or_hardware_query(message):
+            full_catalog = self.product_service.search_products(ProductFilters())
+            adv = self.hardware_advisor.advise(message, full_catalog, history=history)
+            if adv is not None:
+                adv_msg, adv_prods = adv
+                adv_summaries = [self._to_product_summary(p) for p in adv_prods]
+                if session_id and adv_prods:
+                    self.context_service.set_last_products(session_id, adv_prods)
+                return ChatResponse(
+                    message=adv_msg,
+                    intent=Intent.COMPARISON.value,
+                    resolved=True,
+                    products=adv_summaries,
+                    quick_replies=self._generate_quick_replies(Intent.COMPARISON, bool(adv_summaries)),
+                )
+
+        if len(summaries) >= 2:
+            fallback_msg = (
+                f"Comparativa entre opciones: encontré {len(summaries)} productos para comparar. "
+                "Revisa sus fichas y precios a continuación para ver cuál se ajusta mejor a tus necesidades 🎮."
+            )
+            natural_msg = await self._synthesize_llm_response(
+                user_message=message,
+                intent=Intent.COMPARISON.value,
+                products=candidates,
+                history=history,
+            )
+        else:
+            if summaries:
+                p0 = summaries[0]
+                pr = f" (S/ {p0.price:,.2f})" if p0.price is not None else ""
+                fallback_msg = (
+                    f"En nuestro catálogo actual encontré **{p0.name}**{pr}; "
+                    "el otro modelo consultado no figura registrado en tienda en este momento. "
+                    "¿Deseas consultar opciones similares o hablar con un asesor?"
+                )
+            else:
+                fallback_msg = (
+                    "No encontré ambos modelos registrados en nuestro catálogo actual para compararlos con precio de tienda. "
+                    "¿Deseas que busque opciones similares por categoría o presupuesto?"
+                )
+
+            natural_msg = None
+            if hasattr(self.llm_service, "answer_customer_query"):
+                try:
+                    ai_call = self.llm_service.answer_customer_query(
+                        user_message=(
+                            f"El cliente pide comparar: '{message}'. "
+                            "Explica brevemente las diferencias técnicas reales entre los modelos que menciona y cuál conviene según el uso. "
+                            "Si uno de los modelos no está en los productos de catálogo adjuntos, indícalo con claridad y no inventes su precio ni stock."
+                        ),
+                        history=history,
+                        products_context=candidates,
+                    )
+                    res = await ai_call if inspect.isawaitable(ai_call) else ai_call
+                    natural_msg = res.strip() if isinstance(res, str) and res.strip() else None
+                except Exception:
+                    natural_msg = None
 
         final_msg = natural_msg or fallback_msg
         return ChatResponse(
             message=final_msg,
             intent=Intent.COMPARISON.value,
-            resolved=len(summaries) >= 2,
+            resolved=bool(natural_msg) or len(summaries) >= 2,
             products=summaries,
             quick_replies=self._generate_quick_replies(Intent.COMPARISON, bool(summaries)),
         )
@@ -773,7 +831,33 @@ class ChatService:
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 3d. Asesoramiento técnico / compatibilidad (local, sin IA) ───────────
+        # ── 3d. Recomendación o comparativa de productos recién mostrados ─────
+        last_products = self.context_service.get_last_products(session_id)
+        is_follow_up = bool(re.search(
+            r"\b(de\s+(?:esos|estos|ellos)|cual\s+(?:me\s+)?(?:recomiendas|conviene|es\s+mejor)|cual\s+elijo|entre\s+(?:esos|estos)|diferencia\s+entre\s+(?:esos|estos))\b",
+            normalize_search(clean_message),
+        ))
+        if last_products and (
+            is_follow_up
+            or (
+                intent == Intent.RECOMMENDATION
+                and not self._recommendation_choice(clean_message)
+                and not self.intent_service.extract_product_query(clean_message)
+                and self._recommendation_budget(clean_message) is None
+            )
+        ):
+            resp = await self._recommend_between_last_products(clean_message, session_id, last_products, history=history)
+            self.context_service.add_turn(session_id, "assistant", resp.message)
+            self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
+            return resp
+
+        if intent == Intent.COMPARISON:
+            resp = await self._compare_products(clean_message, history=history, session_id=session_id)
+            self.context_service.add_turn(session_id, "assistant", resp.message)
+            self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
+            return resp
+
+        # ── 3e. Asesoramiento técnico / compatibilidad ────────────────────────
         # No intercepta consultas directas de precio/stock/garantía ni flujos activos de laptop/PC.
         _in_rec_flow = bool(current_context and current_context.product_choice)
         _is_direct_catalog_lookup = intent in {Intent.PRICE, Intent.AVAILABILITY, Intent.WARRANTY}
@@ -800,32 +884,6 @@ class ChatService:
                 )
                 self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
                 return resp
-
-        # ── 3e. Recomendación o comparativa de productos recién mostrados ─────
-        last_products = self.context_service.get_last_products(session_id)
-        is_follow_up = bool(re.search(
-            r"\b(de\s+(?:esos|estos|ellos)|cual\s+(?:me\s+)?(?:recomiendas|conviene|es\s+mejor)|cual\s+elijo|entre\s+(?:esos|estos)|diferencia\s+entre\s+(?:esos|estos))\b",
-            normalize_search(clean_message),
-        ))
-        if last_products and (
-            is_follow_up
-            or (
-                intent == Intent.RECOMMENDATION
-                and not self._recommendation_choice(clean_message)
-                and not self.intent_service.extract_product_query(clean_message)
-                and self._recommendation_budget(clean_message) is None
-            )
-        ):
-            resp = await self._recommend_between_last_products(clean_message, session_id, last_products, history=history)
-            self.context_service.add_turn(session_id, "assistant", resp.message)
-            self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
-            return resp
-
-        if intent == Intent.COMPARISON:
-            resp = await self._compare_products(clean_message, history=history, session_id=session_id)
-            self.context_service.add_turn(session_id, "assistant", resp.message)
-            self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
-            return resp
 
         # ── 3f. Procesadores específicos ──────────────────────────────────────
         if is_processor_request(clean_message) and (
@@ -867,7 +925,7 @@ class ChatService:
             intent = interpretation.intent
             query = interpretation.query.strip()
 
-        if intent in {Intent.PRICE, Intent.AVAILABILITY, Intent.FEATURES, Intent.WARRANTY, Intent.PRODUCT_SEARCH}:
+        if intent in {Intent.PRICE, Intent.AVAILABILITY, Intent.FEATURES, Intent.WARRANTY, Intent.PRODUCT_SEARCH, Intent.RECOMMENDATION}:
             resp = await self._catalog_response(
                 clean_message, intent, query, history=history, session_id=session_id
             )
