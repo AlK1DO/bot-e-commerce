@@ -1,4 +1,5 @@
 import inspect
+import logging
 import re
 from urllib.parse import quote
 
@@ -81,6 +82,23 @@ class ChatService:
         if self.product_service is None:
             from app.services.product_service import ProductService
             self.product_service = ProductService()
+
+    def _safe_search_products(self, filters: ProductFilters) -> tuple[list[dict], bool]:
+        """Consulta el catálogo tolerando fallos temporales de Firestore (ej. 429 Quota exceeded)."""
+        self._ensure_product_service()
+        try:
+            return self.product_service.search_products(filters), True
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Catálogo no disponible temporalmente: %s", exc)
+            return [], False
+
+    def _catalog_unavailable_message(self) -> str:
+        phone = settings.WHATSAPP_NUMBER
+        display = self._format_whatsapp_display(phone)
+        return (
+            "En este momento el catálogo en tiempo real está temporalmente saturado y no puedo consultar precios o stock exactos 😅. "
+            f"Puedes volver a intentarlo en unos minutos o consultarnos directo por WhatsApp al **{display}** (`https://wa.me/{phone}`)."
+        )
 
     # ─── Helpers de síntesis LLM y WhatsApp ────────────────────────────────────
 
@@ -175,7 +193,6 @@ class ChatService:
                 intent=intent.value, resolved=False,
                 quick_replies=self._generate_quick_replies(intent, False),
             )
-        self._ensure_product_service()
         p_min, p_max = (None, None)
         if intent == Intent.RECOMMENDATION:
             p_min, p_max = self._extract_budget_range(message)
@@ -183,9 +200,16 @@ class ChatService:
                 single_budget = self._recommendation_budget(message)
                 if single_budget is not None:
                     p_max = float(single_budget)
-        products = self.product_service.search_products(
+        products, catalog_ok = self._safe_search_products(
             ProductFilters(texto=query, precio_min=p_min, precio_max=p_max)
         )
+        if not catalog_ok:
+            return ChatResponse(
+                message=self._catalog_unavailable_message(),
+                intent=intent.value,
+                resolved=False,
+                quick_replies=["📱 Abrir WhatsApp", "🛠️ Arma tu PC", "📦 Envíos a provincia"],
+            )
         if not products:
             return ChatResponse(
                 message=f"No encontré resultados para '{query}'. Prueba con la marca, modelo o categoría. ¡Puedo ayudarte a buscar de otra forma!",
@@ -271,23 +295,25 @@ class ChatService:
         history: list[dict] | None = None,
         session_id: str | None = None,
     ) -> ChatResponse:
-        self._ensure_product_service()
         # Buscamos términos potenciales de los 2 productos dividiendo por vs o y
         clean = normalize_search(message)
         parts = re.split(r"\b(?:vs|versus|o|y|e)\b", clean)
         candidates = []
+        catalog_ok = True
         for part in parts:
             q = self.intent_service.extract_product_query(part)
             if q:
-                found = self.product_service.search_products(ProductFilters(texto=q))
+                found, ok = self._safe_search_products(ProductFilters(texto=q))
+                catalog_ok = catalog_ok and ok
                 if found and found[0] not in candidates:
                     candidates.append(found[0])
 
-        if not candidates:
+        if not candidates and catalog_ok:
             # Intentamos buscar todos los productos coincidentes con la consulta completa
             full_query = self.intent_service.extract_product_query(message)
             if full_query:
-                candidates = self.product_service.search_products(ProductFilters(texto=full_query))[:2]
+                found, catalog_ok = self._safe_search_products(ProductFilters(texto=full_query))
+                candidates = found[:2]
 
         if session_id and candidates:
             self.context_service.set_last_products(session_id, candidates)
@@ -295,7 +321,7 @@ class ChatService:
 
         # Si hay 0 productos concretos, consultar primero si aplica asesor técnico (ej. IPS vs VA, DDR4 vs DDR5)
         if not candidates and self.hardware_advisor.is_technical_or_hardware_query(message):
-            full_catalog = self.product_service.search_products(ProductFilters())
+            full_catalog, _ = self._safe_search_products(ProductFilters()) if catalog_ok else ([], False)
             adv = self.hardware_advisor.advise(message, full_catalog, history=history)
             if adv is not None:
                 adv_msg, adv_prods = adv
@@ -366,7 +392,17 @@ class ChatService:
 
     def _recommend_processors(self, message: str, session_id: str | None = None) -> ChatResponse:
         self._ensure_product_service()
-        options = RecommendationService(self.product_service).processor_options(message)
+        try:
+            options = RecommendationService(self.product_service).processor_options(message)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Error consultando procesadores en catálogo: %s", exc)
+            return ChatResponse(
+                message=self._catalog_unavailable_message(),
+                intent=Intent.RECOMMENDATION.value,
+                resolved=False,
+                products=[],
+                quick_replies=["📱 Abrir WhatsApp", "🛠️ Arma tu PC"],
+            )
         if session_id and options:
             self.context_service.set_last_products(session_id, options)
         summaries = [self._to_product_summary(p) for p in options]
@@ -539,15 +575,22 @@ class ChatService:
                 quick_replies=["Hasta S/ 2500", "Hasta S/ 3500", "Más de S/ 4000"],
             )
 
-        self._ensure_product_service()
         category = "laptop" if context.product_choice == "laptop" else "pc"
         p_min, p_max = self._extract_budget_range(message)
         if p_max is None:
             p_max = float(context.budget)
 
-        products = self.product_service.search_products(
+        products, catalog_ok = self._safe_search_products(
             ProductFilters(categoria=category, precio_min=p_min, precio_max=p_max)
         )
+        if not catalog_ok:
+            return ChatResponse(
+                message=self._catalog_unavailable_message(),
+                intent=Intent.RECOMMENDATION.value,
+                resolved=False,
+                products=[],
+                quick_replies=["📱 Abrir WhatsApp", "🛠️ Arma tu PC"],
+            )
         shown = products[:5]
         if session_id:
             self.context_service.set_last_product_query(session_id, category)
@@ -575,8 +618,9 @@ class ChatService:
     # ─── Catálogos de PCs Segmentados ──────────────────────────────────────────
 
     def _get_pcs_by_subcategory(self, subcategory_type: str, limit: int = 10) -> list[dict]:
-        self._ensure_product_service()
-        all_products = self.product_service.search_products(ProductFilters())
+        all_products, catalog_ok = self._safe_search_products(ProductFilters())
+        if not catalog_ok:
+            return []
         target = subcategory_type.lower()
         matches = []
 
@@ -866,8 +910,7 @@ class ChatService:
             and not _is_direct_catalog_lookup
             and self.hardware_advisor.is_technical_or_hardware_query(clean_message)
         ):
-            self._ensure_product_service()
-            catalog = self.product_service.search_products(ProductFilters())
+            catalog, _ = self._safe_search_products(ProductFilters())
             result = self.hardware_advisor.advise(clean_message, catalog, history=history)
             if result is not None:
                 adv_msg, adv_prods = result
