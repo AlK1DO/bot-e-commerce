@@ -20,7 +20,7 @@ from app.services.recommendation_service import RecommendationService
 class ChatService:
 
     OUT_OF_SCOPE_MESSAGE = (
-        "¡Qué tal gamer! 🦅 Soy A.E.G.I.S. (Eli), especialista en hardware de Eagle Gaming. Estoy aquí para ayudarte con "
+        "¡Qué tal gamer! 🦅 Soy A.E.G.I.S., especialista en hardware de Eagle Gaming. Estoy aquí para ayudarte con "
         "precios, stock, compatibilidad de componentes, garantías y envíos. ¿Qué producto o setup estás buscando?"
     )
 
@@ -641,7 +641,7 @@ class ChatService:
         if self.intent_service.is_injection_attempt(clean_message):
             injection_resp = ChatResponse(
                 message=(
-                    "Soy A.E.G.I.S. (Eli), especialista de Eagle Gaming 🦅 Solo puedo ayudarte con "
+                    "Soy A.E.G.I.S., especialista de Eagle Gaming 🦅 Solo puedo ayudarte con "
                     "hardware, precios, stock y envíos de nuestra tienda. ¿Qué equipo estás buscando armar?"
                 ),
                 intent=Intent.UNKNOWN.value,
@@ -872,7 +872,7 @@ class ChatService:
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 5. Gemini conversacional para UNKNOWN (Eli responde cualquier duda) ─
+        # ── 5. Gemini conversacional para UNKNOWN (A.E.G.I.S. responde cualquier duda) ─
         if intent == Intent.UNKNOWN:
             last_prods = self.context_service.get_last_products(session_id)
             try:
@@ -898,7 +898,7 @@ class ChatService:
         # ── 6. Respuestas por defecto ──────────────────────────────────────────
         responses = {
             Intent.GREETING: (
-                "¡Qué tal gamer! 🦅 Soy A.E.G.I.S. (Eli), especialista de hardware de Eagle Gaming. "
+                "¡Qué tal gamer! 🦅 Soy A.E.G.I.S., especialista de hardware de Eagle Gaming. "
                 "¿Estás buscando armar una PC, cotizar una laptop, monitor, tarjeta gráfica u otro componente? ¡Dime qué necesitas y te ayudo al toque!"
             ),
             Intent.RECOMMENDATION: (

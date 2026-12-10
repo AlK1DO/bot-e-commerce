@@ -1,4 +1,4 @@
-# Eagle Gaming Perú — Chatbot Inteligente ("A.E.G.I.S. / Eli")
+# Eagle Gaming Perú — Chatbot Inteligente ("A.E.G.I.S.")
 
 Backend del sistema de atención automatizada, asesoría técnica de hardware y recomendación personalizada de productos tecnológicos para la tienda **Eagle Gaming Perú**, desarrollado con **Python 3.12, FastAPI, Google Gemini API y Google Cloud Firestore**.
 

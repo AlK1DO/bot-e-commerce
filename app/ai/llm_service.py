@@ -106,7 +106,7 @@ class LLMService:
         products_context: list[dict] | None = None,
     ) -> str | None:
         """Responde dudas técnicas, compatibilidad y consultas conversacionales
-        como Eli de Eagle Gaming usando Gemini.
+        como A.E.G.I.S. de Eagle Gaming usando Gemini.
         """
         if self.provider is None and settings.AI_PROVIDER == "none":
             return None

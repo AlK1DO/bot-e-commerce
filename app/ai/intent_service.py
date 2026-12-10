@@ -139,7 +139,7 @@ class IntentService:
                 return intent
         if re.fullmatch(
             r"(?:hola|buenas|buenos dias|buenas tardes|buenas noches)"
-            r"(?:\s+(?:a\s*e\s*g\s*i\s*s|aegis|eli|eagle|asistente|amiga|amigo|que tal|como estas))?",
+            r"(?:\s+(?:a\s*e\s*g\s*i\s*s|aegis|eagle|asistente|amiga|amigo|que tal|como estas))?",
             text,
         ):
             return Intent.GREETING
