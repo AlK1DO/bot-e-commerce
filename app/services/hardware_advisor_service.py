@@ -120,7 +120,7 @@ class HardwareAdvisorService:
             return msg, []
 
         # ── 6. Dudas de Fuentes de Poder (PSU / Watts) ────────────────────────────
-        if re.search(r"\b(fuente|watts?|potencia)\b", text) and any(k in text for k in ("rtx", "gtx", "tarjeta", "grafica", "placa", "necesito", "aguanta")):
+        if re.search(r"\b(fuente|watts?|potencia)\b", text) and any(k in text for k in ("rtx", "gtx", "gpu", "tarjeta", "grafica", "placa", "necesito", "aguanta")):
             msg = (
                 "Para elegir la fuente de poder adecuada, la clave es tu tarjeta de video y procesador:\n\n"
                 "• Para **RTX 3060 / 4060**: Recomendamos una fuente de **550W a 650W** con certificación **80 Plus Bronce o Gold**.\n"
@@ -139,38 +139,34 @@ class HardwareAdvisorService:
             )
             return msg, []
 
-        # ── 8b. Consultas de Tarjetas Gráficas (RTX, GTX, Upgrade GPU) ───────────
-
-        if re.search(r"\b(tarjeta\s+grafica|tarjeta\s+de\s+video|gpu|rtx|gtx|radeon)\b", text):
-
-            if ("3050" in text and "4070" in text) or (
-                ("3050" in text or "4070" in text)
-                and any(k in text for k in ("upgrade", "cambiar", "recomiendas", "conviene"))
-            ):
-
-                prods_4070 = [p for p in catalog_products if "4070" in normalize_search(p.get("titulo", ""))]
-
-                msg = (
-
-                    "¡Totalmente recomendado el salto! 🚀 Pasar de una **RTX 3050** a una **RTX 4070** es un salto generacional gigantesco:\n\n"
-
-                    "• **Rendimiento:** La RTX 4070 tiene más del **triple de potencia gráfica**, permitiéndote jugar en 1440p (2K) Ultra a más de 100 FPS con trazado de rayos.\n"
-
-                    "• **Memoria VRAM:** Pasas de 6GB u 8GB a **12GB GDDR6X**, perfecta para texturas pesadas, renderizado 3D e inteligencia artificial.\n"
-
-                    "• **Tecnología exclusiva:** Soporta **DLSS 3 con Frame Generation** (generación de cuadros por IA para duplicar fluidez).\n\n"
-
-                    "⚡ *Recomendación clave:* Para una RTX 4070 necesitas una **fuente de poder de 650W a 750W** (80 Plus) y un procesador sólido (como i5 13400/14400 o Ryzen 5 7600) para sacarle el 100% sin cuello de botella. ¿Qué procesador y fuente tienes en tu equipo? 😊"
-
-                )
-
-                return msg, prods_4070
-
-
+        # ── 8b. Consultas de Tarjetas Gráficas (upgrade específico 3050 -> 4070) ───
+        if (
+            "3050" in text
+            and "4070" in text
+            and not any(other in text for other in ("4090", "4080", "4060", "3060", "3070", "3080", "3090"))
+        ):
+            prods_4070 = [p for p in catalog_products if "4070" in normalize_search(p.get("titulo", ""))]
+            msg = (
+                "¡Totalmente recomendado el salto! 🚀 Pasar de una **RTX 3050** a una **RTX 4070** es un salto generacional gigantesco:\n\n"
+                "• **Rendimiento:** La RTX 4070 tiene más del **triple de potencia gráfica**, permitiéndote jugar en 1440p (2K) Ultra a más de 100 FPS con trazado de rayos.\n"
+                "• **Memoria VRAM:** Pasas de 6GB u 8GB a **12GB GDDR6X**, perfecta para texturas pesadas, renderizado 3D e inteligencia artificial.\n"
+                "• **Tecnología exclusiva:** Soporta **DLSS 3 con Frame Generation** (generación de cuadros por IA para duplicar fluidez).\n\n"
+                "⚡ *Recomendación clave:* Para una RTX 4070 necesitas una **fuente de poder de 650W a 750W** (80 Plus) y un procesador sólido (como i5 13400/14400 o Ryzen 5 7600) para sacarle el 100% sin cuello de botella. ¿Qué procesador y fuente tienes en tu equipo? 😊"
+            )
+            return msg, prods_4070
 
         # ── 8. Enfoque Ingeniería de Software / Programación ──────────────────────
-        if any(k in text for k in ("ingenieria", "programar", "programacion", "software", "desarrollo", "compilar", "docker")):
-            procs = [p for p in catalog_products if "procesador" in normalize_search(p.get("categoria", "") + " " + p.get("titulo", ""))]
+        # No interceptar si pidió explícitamente otro tipo de producto (laptop, monitor, gpu, etc.)
+        _asked_other_type = bool(
+            re.search(
+                r"\b(laptop|pc|computadora|monitor|teclado|mouse|audifono|gpu|rtx|gtx|rx|fuente|ram|ssd|hdd)\b",
+                text,
+            )
+        )
+        if not _asked_other_type and any(
+            k in text for k in ("ingenieria", "programar", "programacion", "software", "desarrollo", "compilar", "docker")
+        ):
+            procs = [p for p in catalog_products if is_processor_product(p)]
             msg = (
                 "Para **ingeniería de software y desarrollo**, las prioridades de hardware son:\n\n"
                 "1. **Procesador (CPU)**: Buena cantidad de núcleos e hilos para compilar rápido y correr Docker/máquinas virtuales (recomendado: Intel Core i5/i7 o Ryzen 5/7).\n"
