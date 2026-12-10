@@ -7,6 +7,7 @@ gaming, diseño, streaming), tanto como motor autónomo como respaldo cuando la 
 
 import re
 from typing import List, Tuple
+from app.domain.recommendation_rules import is_processor_product
 from app.domain.search_normalizer import normalize_search
 
 
@@ -50,7 +51,8 @@ class HardwareAdvisorService:
             # Filtrar procesadores Intel LGA1700 en catálogo
             intel_prods = [
                 p for p in catalog_products
-                if "intel" in normalize_search(p.get("titulo", ""))
+                if is_processor_product(p)
+                and re.search(r"\b(intel|i[3579])\b", normalize_search(p.get("titulo", "")))
                 and any(gen in normalize_search(p.get("titulo", "")) for gen in ("12", "13", "14", "12100", "13700", "14400"))
             ]
             msg = (
@@ -68,7 +70,8 @@ class HardwareAdvisorService:
         if re.search(r"\b(am4|b450|b550|a520|x570)\b", text):
             am4_prods = [
                 p for p in catalog_products
-                if any(k in normalize_search(p.get("titulo", "")) for k in ("5600", "5500", "4600", "3600"))
+                if is_processor_product(p)
+                and any(k in normalize_search(p.get("titulo", "")) for k in ("5600", "5500", "4600", "3600"))
             ]
             msg = (
                 "¡Perfecto! Tu placa cuenta con **socket AM4**, compatible con la serie **AMD Ryzen 3000, 4000 y 5000** "
@@ -83,7 +86,8 @@ class HardwareAdvisorService:
         if re.search(r"\b(am5|b650|a620|x670)\b", text):
             am5_prods = [
                 p for p in catalog_products
-                if any(k in normalize_search(p.get("titulo", "")) for k in ("8500", "7600", "7700", "7800"))
+                if is_processor_product(p)
+                and any(k in normalize_search(p.get("titulo", "")) for k in ("8500", "7600", "7700", "7800"))
             ]
             msg = (
                 "¡Genial! Tu placa cuenta con **socket AM5** de última generación, compatible con procesadores **AMD Ryzen 7000 y 8000** "
@@ -137,7 +141,10 @@ class HardwareAdvisorService:
 
         # ── 8b. Consultas de Tarjetas Gráficas (RTX, GTX, Upgrade GPU) ───────────
         if re.search(r"\b(tarjeta\s+grafica|tarjeta\s+de\s+video|gpu|rtx|gtx|radeon)\b", text):
-            if ("3050" in text and "4070" in text) or ("upgrade" in text or "cambiar" in text or "recomiendas" in text or "conviene" in text):
+            if ("3050" in text and "4070" in text) or (
+                ("3050" in text or "4070" in text)
+                and any(k in text for k in ("upgrade", "cambiar", "recomiendas", "conviene"))
+            ):
                 prods_4070 = [p for p in catalog_products if "4070" in normalize_search(p.get("titulo", ""))]
                 msg = (
                     "¡Totalmente recomendado el salto! 🚀 Pasar de una **RTX 3050** a una **RTX 4070** es un salto generacional gigantesco:\n\n"

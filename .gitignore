@@ -1,19 +1,40 @@
+# Entornos virtuales y compilados de Python
 venv/
+.venv/
+env/
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
 
+# Variables de entorno y secretos locales
 .env
+.env.*
+!.env.example
 
-.vscode/
-.idea/
-
-.pytest_cache/
-
-.mypy_cache/
-.pytest_cache/
+# Credenciales de Firebase / Google Cloud
+credentials/
 Backend/credentials/
+*firebase-adminsdk*.json
+*service-account*.json
 *.json
 
-preview/
+# Cachés de herramientas y cobertura
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
+# IDEs, logs y sistema operativo
+.vscode/
+.idea/
+*.log
+.DS_Store
+Thumbs.db
+
+# Carpetas locales de prueba / vista previa
+preview/
 test/

@@ -20,6 +20,34 @@ _INJECTION_PATTERNS = re.compile(
 )
 
 
+_RECLAMO_RE = re.compile(
+    r"\b(reclamo\w*|queja\w*|devolucion\w*|devolver|reembolso\w*|fallad\w*|falla\s+de\s+fabrica"
+    r"|producto\s+defectuoso|cambio\s+de\s+producto|libro\s+de\s+reclamaciones|estafa\w*|inconveniente\w*)\b"
+)
+
+_NEGOCIACION_RE = re.compile(
+    r"\b(por\s+mayor|al\s+por\s+mayor|corporativ\w*|lote\s+de\s+pcs?"
+    r"|descuento\s+(?:por\s+volumen|especial|adicional|al\s+por\s+mayor)"
+    r"|negociar\s+precio|cotizacion\s+corporativa|licitacion\w*)\b"
+)
+
+_PC_CATALOG_EXPLICIT_RE = re.compile(
+    r"\b(catalogos?\s+(?:de\s+)?(?:pc|computadora)|ver\s+catalogos?|catalogo\s+completo"
+    r"|gama\s+de\s+pc|lineas?\s+de\s+pc"
+    r"|ver\s+pc\s+(?:completa\s+)?(?:de\s+)?(?:gamer\w*|gaming|oficina\w*|office|ingenieria\w*|diseno))\b"
+)
+
+_PC_SEGMENT_RE = re.compile(
+    r"\bpc\s+(?:completa\s+)?(?:de\s+|para\s+)?(?:gamer\w*|gaming|oficina\w*|office|ingenieria\w*|diseno)\b"
+)
+
+_PC_SPECIFIC_QUERY_RE = re.compile(
+    r"\b(precio\w*|cuesta\w*|vale\w*|costo\w*|stock|disponib\w*|agotad\w*|tienen|hay"
+    r"|garantia\w*|recomienda\w*|presupuesto|soles?|hasta|rtx|gtx|rx|ryzen|i[3579]"
+    r"|\d+(?:gb|tb|hz)|\d{3,6})\b"
+)
+
+
 class IntentService:
     OUT_OF_SCOPE_TERMS = _OUT_OF_SCOPE_TERMS
 
@@ -29,6 +57,16 @@ class IntentService:
     def is_injection_attempt(self, message: str) -> bool:
         """Detecta intentos de prompt injection para ignorarlos antes de enviarlos a Gemini."""
         return bool(_INJECTION_PATTERNS.search(message))
+
+    @staticmethod
+    def classify_human_support_reason(message: str) -> str:
+        """Clasifica el motivo de derivación a asesor humano: 'reclamo', 'negociacion' o 'general'."""
+        norm = normalize_search(message)
+        if _RECLAMO_RE.search(norm):
+            return "reclamo"
+        if _NEGOCIACION_RE.search(norm):
+            return "negociacion"
+        return "general"
 
     def extract_product_query(self, message: str) -> str:
         """Retira frases de consulta y relleno conversacional; conserva marca, modelo y términos técnicos."""
@@ -57,37 +95,46 @@ class IntentService:
         )
         stopwords = {
             "hola", "por", "favor", "quiero", "quisiera", "saber", "el", "la",
-            "los", "las", "un", "una", "de", "del", "para", "me", "puedes",
-            "dime", "dices", "decir", "podrias", "podria",
+            "los", "las", "lo", "al", "a", "un", "una", "de", "del", "para", "me",
+            "puedes", "dime", "dices", "decir", "podrias", "podria",
             "necesito", "necesitamos", "necesitar", "venden", "vende", "vendan",
             "mostrar", "muestra", "busco", "buscar", "buscando", "comprar",
             "precio", "precios", "cuesta", "cuanto", "vale", "costo", "tiene",
             "tienen", "tienes", "hay", "stock", "disponible", "disponibilidad", "en",
             "garantia", "caracteristicas", "especificaciones", "que", "es",
-            "esta", "este", "producto", "ver",
+            "esta", "este", "esto", "estos", "estas", "ese", "esa", "eso", "esos", "esas",
+            "aquel", "aquella", "mismo", "misma", "anterior", "cual", "cuales",
+            "producto", "ver", "con", "sin", "sobre", "su", "sus", "mi", "tu",
             "juego", "juegos", "jugar", "gaming", "gamer",
             "si", "ya", "pero", "solo", "solamente", "actualmente", "tambien", "pues", "bien",
+            "y", "o", "e", "u",
         }
         return " ".join(word for word in text.split() if word not in stopwords)
 
     # Una intención principal por mensaje. El orden resuelve consultas mixtas.
     RULES = (
-        (Intent.HUMAN_SUPPORT,   r"\b(asesor(?:a|es|as)?|humanos?|personas?|agentes?|soporte|whatsapp|wsp|contacto|telefono|celular|llamar)\b|\b(?:hablar|comunicar\w*)\s+con\s+(?:un|una|alguien|humano|asesor)\b|\batencion\s+al\s+cliente\b|\b(reclamo\w*|queja\w*|devolucion\w*|devolver|reembolso\w*|fallad\w*|falla\s+de\s+fabrica|producto\s+defectuoso|cambio\s+de\s+producto|libro\s+de\s+reclamaciones|estafa\w*|inconveniente\w*)\b|\b(por\s+mayor|al\s+por\s+mayor|corporativ\w*|lote\s+de\s+pcs?|descuento\s+(?:por\s+volumen|especial|adicional|al\s+por\s+mayor)|negociar\s+precio|cotizacion\s+corporativa|licitacion\w*)\b|\b(mas\s+info\w*|informacion\s+personalizada|atencion\s+personalizada)\b"),
+        (Intent.HUMAN_SUPPORT,   r"\b(asesor(?:a|es|as)?|humanos?|personas?|agentes?|soporte|whatsapp|wsp|contacto|telefono|celular|llamar)\b|\b(?:hablar|comunicar\w*)\s+con\s+(?:un|una|alguien|humano|asesor)\b|\batencion\s+al\s+cliente\b|\b(informacion\s+personalizada|atencion\s+personalizada)\b"),
         (Intent.COMMERCIAL_INFO, r"\b(envio\w*|despacho\w*|delivery|recojo\w*|retiro|horario\w*|ubicacion\w*|direccion\w*|sector|paqueteria\w*|courier|dni|mercado libre|olva|flex)\b"),
         (Intent.BUILD_PC,        r"\b(arma\w*\s+(?:tu|mi|una|su)\s+pc|armar\s+pc|como\s+armar|armo\s+mi\s+pc|pc\s+personaliz\w*|configura\w*\s+pc|construi\w*\s+pc|quiero\s+armar|ensambla\w*)\b"),
-        (Intent.PC_CATALOG,      r"\b(catalogos?\s+de\s+pcs?|catalogos?\s+de\s+computadoras?|catalogo\s+pc|ver\s+catalogos?|catalogo\s+completo|gama\s+de\s+pcs?|lineas?\s+de\s+pcs?|pcs?\s+completas?|computadoras?\s+completas?|pcs?\s+armada\w*|computadoras?\s+armada\w*)\b|\b(pcs?\s+(?:completa\s+|armada\s+)?(?:de\s+|para\s+)?(?:gamer\w*|gaming|oficina\w*|office|ingenieria\w*|diseno))\b"),
         (Intent.COMPARISON,      r"\b(compara\w*|diferencia\w*|vs|versus)\b|\bcual es mejor\b|\bque me conviene mas\b"),
         (Intent.WARRANTY,        r"\b(garantia|garantias)\b"),
         (Intent.RECOMMENDATION,  r"\b(recomienda\w*|recomendacion\w*|aconseja\w*|presupuesto)\b|\bcual me conviene\b"),
         (Intent.PRICE,           r"\b(precio\w*|cuesta\w*|cuanto vale\w*|costo\w*)\b"),
         (Intent.AVAILABILITY,    r"\b(stock|disponib\w*|agotad\w*|tienen|hay|queda\w*)\b"),
         (Intent.FEATURES,        r"\b(caracteristica\w*|especificacion\w*)\b|\b(que|cuanta|cuanto)\b.*\b(ram|memoria|procesador|pantalla|almacenamiento|graficos)\b|\b(que tiene|que trae)\b"),
-        (Intent.PRODUCT_SEARCH,  r"\b(busco|buscar|buscando|muestra\w*|ver|comprar|laptop\w*|monitor\w*|teclado\w*|mouse|raton|procesador\w*|memoria\w*|ssd|hdd|rtx|gtx|pc|periferico\w*|componente\w*|accesorio\w*|i[3579]|\d+(?:gb|tb|hz)|\d{4})\b"),
+        (Intent.PRODUCT_SEARCH,  r"\b(busco|buscar|buscando|muestra\w*|ver|comprar|laptop\w*|monitor\w*|teclado\w*|mouse|raton\w*|procesador\w*|memoria\w*|ssd|hdd|rtx|gtx|pc|periferico\w*|componente\w*|accesorio\w*|i[3579]|\d+(?:gb|tb|hz)|\d{4})\b"),
     )
 
     def detect_intent(self, message: str) -> Intent:
         text = normalize_search(message)
+        if _RECLAMO_RE.search(text) or _NEGOCIACION_RE.search(text):
+            return Intent.HUMAN_SUPPORT
         for intent, pattern in self.RULES:
+            if intent == Intent.COMPARISON and (
+                _PC_CATALOG_EXPLICIT_RE.search(text)
+                or (_PC_SEGMENT_RE.search(text) and not _PC_SPECIFIC_QUERY_RE.search(text))
+            ):
+                return Intent.PC_CATALOG
             if re.search(pattern, text):
                 return intent
         if re.fullmatch(

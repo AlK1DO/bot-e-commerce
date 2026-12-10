@@ -1,10 +1,12 @@
-import math
+import inspect
 import re
+from urllib.parse import quote
 
 from app.ai.intent_service import IntentService
 from app.ai.llm_service import LLMService
+from app.core.config import settings
 from app.domain.intents import Intent
-from app.domain.product_filters import ProductFilters
+from app.domain.product_filters import ProductFilters, parse_number
 from app.domain.recommendation_rules import is_processor_request
 from app.domain.search_normalizer import normalize_search
 from app.repositories.conversation_repository import ConversationRepository
@@ -26,17 +28,7 @@ class ChatService:
 
     @staticmethod
     def _number(value, *, integer=False):
-        if value is None or isinstance(value, bool):
-            return None
-        try:
-            number = float(str(value).replace("S/", "").replace(",", "").strip())
-            if not math.isfinite(number) or number < 0:
-                return None
-            if integer:
-                return int(number) if number.is_integer() else None
-            return number
-        except (ValueError, TypeError):
-            return None
+        return parse_number(value, integer=integer)
 
     @staticmethod
     def _product_summary(product: dict) -> str | None:
@@ -89,6 +81,57 @@ class ChatService:
         if self.product_service is None:
             from app.services.product_service import ProductService
             self.product_service = ProductService()
+
+    # ─── Helpers de síntesis LLM y WhatsApp ────────────────────────────────────
+
+    async def _synthesize_llm_response(
+        self,
+        user_message: str,
+        intent: str,
+        products: list[dict],
+        history: list[dict] | None = None,
+        *,
+        include_pantalla: bool = False,
+        include_summary: bool = False,
+    ) -> str | None:
+        if not products or not hasattr(self.llm_service, "generate_response"):
+            return None
+        products_context = []
+        for p in products:
+            item = {
+                "nombre": p.get("titulo") or "Producto sin título",
+                "precio": p.get("precio"),
+                "stock": p.get("stock"),
+                "garantia": p.get("garantia"),
+                "procesador": p.get("procesador"),
+                "memoria_ram": p.get("memoria_ram"),
+                "graficos": p.get("graficos") or p.get("tarjeta_de_video"),
+                "almacenamiento": p.get("almacenamiento"),
+            }
+            if include_pantalla:
+                item["pantalla"] = p.get("pantalla")
+            if include_summary:
+                item["caracteristicas"] = self._product_summary(p)
+            products_context.append(item)
+        try:
+            gen_call = self.llm_service.generate_response(
+                user_message=user_message,
+                intent=intent,
+                products_context=products_context,
+                history=history,
+            )
+            res = await gen_call if inspect.isawaitable(gen_call) else gen_call
+            return res.strip() if isinstance(res, str) and res.strip() else None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _format_whatsapp_display(phone: str) -> str:
+        digits = re.sub(r"\D", "", phone)
+        local = digits[2:] if digits.startswith("51") and len(digits) == 11 else digits
+        if len(local) == 9:
+            return f"{local[:3]} {local[3:6]} {local[6:]}"
+        return phone
 
     # ─── Quick Replies automáticos ──────────────────────────────────────────────
 
@@ -194,36 +237,15 @@ class ChatService:
                 resolved = False
 
         # Intentar síntesis en lenguaje natural humano con Gemini
-        natural_msg = None
-        if hasattr(self.llm_service, "generate_response"):
-            products_context = [
-                {
-                    "nombre": p.get("titulo") or "Producto sin título",
-                    "precio": p.get("precio"),
-                    "stock": p.get("stock"),
-                    "garantia": p.get("garantia"),
-                    "procesador": p.get("procesador"),
-                    "memoria_ram": p.get("memoria_ram"),
-                    "graficos": p.get("graficos") or p.get("tarjeta_de_video"),
-                    "almacenamiento": p.get("almacenamiento"),
-                    "pantalla": p.get("pantalla"),
-                }
-                for p in shown_products
-            ]
-            try:
-                gen_call = self.llm_service.generate_response(
-                    user_message=message,
-                    intent=intent.value,
-                    products_context=products_context,
-                    history=history,
-                )
-                import inspect
-                res = await gen_call if inspect.isawaitable(gen_call) else gen_call
-                natural_msg = res if isinstance(res, str) and res.strip() else None
-            except Exception:
-                natural_msg = None
+        natural_msg = await self._synthesize_llm_response(
+            user_message=message,
+            intent=intent.value,
+            products=shown_products,
+            history=history,
+            include_pantalla=True,
+        )
 
-        final_message = natural_msg if isinstance(natural_msg, str) and natural_msg.strip() else fallback_msg
+        final_message = natural_msg or fallback_msg
         return ChatResponse(
             message=final_message,
             intent=intent.value,
@@ -234,11 +256,16 @@ class ChatService:
 
     # ─── Comparación de productos ──────────────────────────────────────────────
 
-    async def _compare_products(self, message: str, history: list[dict] | None = None) -> ChatResponse:
+    async def _compare_products(
+        self,
+        message: str,
+        history: list[dict] | None = None,
+        session_id: str | None = None,
+    ) -> ChatResponse:
         self._ensure_product_service()
         # Buscamos términos potenciales de los 2 productos dividiendo por vs o y
         clean = normalize_search(message)
-        parts = re.split(r"\b(?:vs|versus|o|y)\b", clean)
+        parts = re.split(r"\b(?:vs|versus|o|y|e)\b", clean)
         candidates = []
         for part in parts:
             q = self.intent_service.extract_product_query(part)
@@ -252,6 +279,8 @@ class ChatService:
             full_query = self.intent_service.extract_product_query(message)
             candidates = self.product_service.search_products(ProductFilters(texto=full_query))[:2]
 
+        if session_id and candidates:
+            self.context_service.set_last_products(session_id, candidates)
         summaries = [self._to_product_summary(p) for p in candidates]
         fallback_msg = (
             f"Comparativa entre opciones: encontré {len(summaries)} productos para comparar. "
@@ -259,35 +288,14 @@ class ChatService:
             if summaries else "Indícame los dos modelos o componentes que te gustaría comparar (ej: RTX 4060 vs RTX 3060)."
         )
 
-        natural_msg = None
-        if summaries and hasattr(self.llm_service, "generate_response"):
-            products_context = [
-                {
-                    "nombre": p.get("titulo") or "Producto sin título",
-                    "precio": p.get("precio"),
-                    "stock": p.get("stock"),
-                    "garantia": p.get("garantia"),
-                    "procesador": p.get("procesador"),
-                    "memoria_ram": p.get("memoria_ram"),
-                    "graficos": p.get("graficos") or p.get("tarjeta_de_video"),
-                    "almacenamiento": p.get("almacenamiento"),
-                }
-                for p in candidates
-            ]
-            try:
-                gen_call = self.llm_service.generate_response(
-                    user_message=message,
-                    intent=Intent.COMPARISON.value,
-                    products_context=products_context,
-                    history=history,
-                )
-                import inspect
-                res = await gen_call if inspect.isawaitable(gen_call) else gen_call
-                natural_msg = res if isinstance(res, str) and res.strip() else None
-            except Exception:
-                natural_msg = None
+        natural_msg = await self._synthesize_llm_response(
+            user_message=message,
+            intent=Intent.COMPARISON.value,
+            products=candidates,
+            history=history,
+        )
 
-        final_msg = natural_msg if isinstance(natural_msg, str) and natural_msg.strip() else fallback_msg
+        final_msg = natural_msg or fallback_msg
         return ChatResponse(
             message=final_msg,
             intent=Intent.COMPARISON.value,
@@ -332,31 +340,14 @@ class ChatService:
         summaries = [self._to_product_summary(p) for p in last_products]
 
         # Intentar síntesis con Gemini si está configurado
-        natural_msg = None
-        if hasattr(self.llm_service, "generate_response"):
-            products_context = [
-                {
-                    "nombre": p.get("titulo") or "Producto sin título",
-                    "precio": p.get("precio"),
-                    "stock": p.get("stock"),
-                    "garantia": p.get("garantia"),
-                    "pantalla": p.get("pantalla"),
-                    "caracteristicas": self._product_summary(p),
-                }
-                for p in last_products
-            ]
-            try:
-                gen_call = self.llm_service.generate_response(
-                    user_message=f"El cliente pregunta entre los productos que le acabas de mostrar: '{message}'. Recomienda cuál le conviene comparando sus ventajas principales de forma concisa y vendedora.",
-                    intent="recomendacion",
-                    products_context=products_context,
-                    history=history,
-                )
-                import inspect
-                res = await gen_call if inspect.isawaitable(gen_call) else gen_call
-                natural_msg = res if isinstance(res, str) and res.strip() else None
-            except Exception:
-                natural_msg = None
+        natural_msg = await self._synthesize_llm_response(
+            user_message=f"El cliente pregunta entre los productos que le acabas de mostrar: '{message}'. Recomienda cuál le conviene comparando sus ventajas principales de forma concisa y vendedora.",
+            intent="recomendacion",
+            products=last_products,
+            history=history,
+            include_pantalla=True,
+            include_summary=True,
+        )
 
         if not natural_msg:
             # Fallback inteligente local
@@ -496,7 +487,12 @@ class ChatService:
         products = self.product_service.search_products(
             ProductFilters(categoria=category, precio_min=p_min, precio_max=p_max)
         )
-        summaries = [self._to_product_summary(p) for p in products[:5]]
+        shown = products[:5]
+        if session_id:
+            self.context_service.set_last_product_query(session_id, category)
+            if shown:
+                self.context_service.set_last_products(session_id, shown)
+        summaries = [self._to_product_summary(p) for p in shown]
         if not summaries:
             msg = (
                 f"Mmm, no encontré {context.product_choice}s dentro de S/ {context.budget:,.0f} en este momento 😕 "
@@ -519,7 +515,7 @@ class ChatService:
 
     def _get_pcs_by_subcategory(self, subcategory_type: str, limit: int = 10) -> list[dict]:
         self._ensure_product_service()
-        all_products = self.product_service.repository.get_all()
+        all_products = self.product_service.search_products(ProductFilters())
         target = subcategory_type.lower()
         matches = []
 
@@ -551,19 +547,6 @@ class ChatService:
             elif target == "ingenieria":
                 if any(k in subcat for k in ("ingenieria", "ingenierias", "diseno")) or any(k in titulo for k in ("ingenieria", "ingenierias", "render", "3d", "workstation", "ryzen 7", "ryzen 9", "core i7", "core i9")):
                     matches.append(p)
-
-        # Si hay menos del límite con filtros estrictos, completar con PCs generales del catálogo
-        if len(matches) < limit:
-            for p in all_products:
-                if p in matches:
-                    continue
-                cat = str(p.get("categoria") or "").lower()
-                subcat = str(p.get("subcategoria") or "").lower()
-                titulo = str(p.get("titulo") or "").lower()
-                if "pc completa" in cat or "pc completa" in subcat or ("pc" in cat and "completa" in subcat):
-                    matches.append(p)
-                if len(matches) >= limit:
-                    break
 
         return matches[:limit]
 
@@ -711,7 +694,6 @@ class ChatService:
 
         # ── 3a. Armar PC → redirige a la sección del sitio ────────────────────
         if intent == Intent.BUILD_PC:
-            from app.core.config import settings
             build_url = settings.BUILD_PC_URL
             build_msg = (
                 f"¡Genial! 🛠️ Tenemos una sección especial para que armes tu PC ideal a tu medida:\n\n"
@@ -739,38 +721,28 @@ class ChatService:
 
         # ── 3c. Asesor humano / Derivación al personal (WhatsApp) ──────────────
         if intent == Intent.HUMAN_SUPPORT:
-            from urllib.parse import quote
-            from app.core.config import settings
             phone = settings.WHATSAPP_NUMBER
-            norm = normalize_search(clean_message)
+            display_phone = self._format_whatsapp_display(phone)
+            reason = self.intent_service.classify_human_support_reason(clean_message)
 
-            is_reclamo = bool(re.search(
-                r"\b(reclamo\w*|queja\w*|devolucion\w*|devolver|reembolso\w*|fallad\w*|falla\s+de\s+fabrica|producto\s+defectuoso|cambio\s+de\s+producto|libro\s+de\s+reclamaciones|estafa\w*|inconveniente\w*)\b",
-                norm,
-            ))
-            is_negociacion = bool(re.search(
-                r"\b(por\s+mayor|al\s+por\s+mayor|corporativ\w*|lote\s+de\s+pcs?|descuento\s+(?:por\s+volumen|especial|adicional|al\s+por\s+mayor)|negociar\s+precio|cotizacion\s+corporativa|licitacion\w*)\b",
-                norm,
-            ))
-
-            if is_reclamo:
+            if reason == "reclamo":
                 wa_text = quote("Hola Eagle Gaming Perú, necesito comunicarme con atención al cliente sobre un reclamo/soporte de mi compra.")
                 wa_link = f"https://wa.me/{phone}?text={wa_text}"
                 support_msg = (
                     "Lamentamos mucho cualquier inconveniente con tu producto o compra 🛡️. En Eagle Gaming la satisfacción y tranquilidad de nuestros clientes es nuestra prioridad absoluta.\n\n"
                     "Para darte una solución rápida, personalizada y gestionar tu caso con nuestro equipo de postventa y soporte técnico, por favor comunícate a nuestro canal oficial de WhatsApp:\n\n"
-                    f"📱 **WhatsApp Oficial de Atención:** [Contactar al 986 638 034]({wa_link})\n"
+                    f"📱 **WhatsApp Oficial de Atención:** [Contactar al {display_phone}]({wa_link})\n"
                     "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
                     "Por favor ten a la mano tu número de comprobante o pedido para atenderte al instante."
                 )
                 quick_replies = ["📱 Abrir WhatsApp", "🎮 Catálogos de PCs", "🛠️ Arma tu PC", "Ver garantía"]
-            elif is_negociacion:
+            elif reason == "negociacion":
                 wa_text = quote("Hola Eagle Gaming Perú, quisiera solicitar una cotización por mayor / negociación especial para mi empresa o proyecto.")
                 wa_link = f"https://wa.me/{phone}?text={wa_text}"
                 support_msg = (
                     "¡Excelente! Para compras por volumen, cotizaciones corporativas o negociaciones de precios especiales para empresas y proyectos 💼, nuestro equipo de **Ventas Corporativas** te brindará atención personalizada y precios preferenciales.\n\n"
                     "Escríbenos directamente vía WhatsApp:\n\n"
-                    f"📱 **WhatsApp Ventas Corporativas:** [Contactar al 986 638 034]({wa_link})\n"
+                    f"📱 **WhatsApp Ventas Corporativas:** [Contactar al {display_phone}]({wa_link})\n"
                     "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
                     "Envíanos la lista de componentes o equipos requeridos y te prepararemos una proforma formal de inmediato."
                 )
@@ -781,7 +753,7 @@ class ChatService:
                 support_msg = (
                     "¡Con gusto te comunico con un asesor humano! 👨‍💻💬\n\n"
                     "Si deseas atención personalizada, resolver dudas avanzadas sobre tu compra o coordinar un pedido especial, escríbenos a nuestro WhatsApp oficial:\n\n"
-                    f"📱 **WhatsApp Oficial:** [Iniciar chat al 986 638 034]({wa_link})\n"
+                    f"📱 **WhatsApp Oficial:** [Iniciar chat al {display_phone}]({wa_link})\n"
                     "🕒 **Horario de atención:** Lunes a Sábado de 9:00 am a 7:00 pm.\n\n"
                     "¿O prefieres que te ayude a buscar algún producto en la web mientras tanto? 😊"
                 )
@@ -798,13 +770,17 @@ class ChatService:
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 3c. Asesoramiento técnico / compatibilidad (local, sin IA) ───────────
-        # Solo si no hay un flujo de recomendación activo (laptop/PC + presupuesto)
-        _in_rec_flow = current_context and current_context.product_choice
-        if not _in_rec_flow and self.hardware_advisor.is_technical_or_hardware_query(clean_message):
+        # ── 3d. Asesoramiento técnico / compatibilidad (local, sin IA) ───────────
+        # No intercepta consultas directas de precio/stock/garantía ni flujos activos de laptop/PC.
+        _in_rec_flow = bool(current_context and current_context.product_choice)
+        _is_direct_catalog_lookup = intent in {Intent.PRICE, Intent.AVAILABILITY, Intent.WARRANTY}
+        if (
+            not _in_rec_flow
+            and not _is_direct_catalog_lookup
+            and self.hardware_advisor.is_technical_or_hardware_query(clean_message)
+        ):
             self._ensure_product_service()
-            last_prods = self.context_service.get_last_products(session_id)
-            catalog = last_prods or self.product_service.search_products(ProductFilters())
+            catalog = self.product_service.search_products(ProductFilters())
             result = self.hardware_advisor.advise(clean_message, catalog, history=history)
             if result is not None:
                 adv_msg, adv_prods = result
@@ -822,25 +798,33 @@ class ChatService:
                 self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
                 return resp
 
-        # ── 3d. Recomendación o comparativa de productos recién mostrados ─────
+        # ── 3e. Recomendación o comparativa de productos recién mostrados ─────
         last_products = self.context_service.get_last_products(session_id)
         is_follow_up = bool(re.search(
             r"\b(de\s+(?:esos|estos|ellos)|cual\s+(?:me\s+)?(?:recomiendas|conviene|es\s+mejor)|cual\s+elijo|entre\s+(?:esos|estos)|diferencia\s+entre\s+(?:esos|estos))\b",
             normalize_search(clean_message),
         ))
-        if last_products and (is_follow_up or (intent == Intent.RECOMMENDATION and not self._recommendation_choice(clean_message))):
+        if last_products and (
+            is_follow_up
+            or (
+                intent == Intent.RECOMMENDATION
+                and not self._recommendation_choice(clean_message)
+                and not self.intent_service.extract_product_query(clean_message)
+                and self._recommendation_budget(clean_message) is None
+            )
+        ):
             resp = await self._recommend_between_last_products(clean_message, session_id, last_products, history=history)
             self.context_service.add_turn(session_id, "assistant", resp.message)
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
         if intent == Intent.COMPARISON:
-            resp = await self._compare_products(clean_message, history=history)
+            resp = await self._compare_products(clean_message, history=history, session_id=session_id)
             self.context_service.add_turn(session_id, "assistant", resp.message)
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 3d. Procesadores específicos ──────────────────────────────────────
+        # ── 3f. Procesadores específicos ──────────────────────────────────────
         if is_processor_request(clean_message) and (
             intent in {Intent.RECOMMENDATION, Intent.PRODUCT_SEARCH, Intent.UNKNOWN}
             or re.search(r'\b(juego\w*|jugar|gaming|gamer|software|trabajo|estudio)\b', clean_message.lower())
@@ -850,12 +834,18 @@ class ChatService:
             self._save_turn_to_db(session_id, clean_message, resp, start_time, user_id)
             return resp
 
-        # ── 3d. Recomendaciones contextuales de laptops/PCs ───────────────────
-        if intent == Intent.RECOMMENDATION or (
-            current_context and (
-                self._recommendation_choice(clean_message) is not None
-                or self._recommendation_budget(clean_message) is not None
+        # ── 3g. Recomendaciones contextuales de laptops/PCs ───────────────────
+        _awaiting_rec_answer = bool(
+            current_context
+            and (
+                (current_context.product_choice == "compare" and self._recommendation_choice(clean_message) in {"laptop", "pc"})
+                or (current_context.product_choice is not None and current_context.budget is None and self._recommendation_budget(clean_message) is not None)
+                or (current_context.product_choice is None and current_context.budget is not None and self._recommendation_choice(clean_message) is not None)
             )
+        )
+        if intent == Intent.RECOMMENDATION or (
+            _awaiting_rec_answer
+            and intent not in {Intent.PRICE, Intent.AVAILABILITY, Intent.WARRANTY, Intent.FEATURES}
         ):
             resp = self._recommend_for_context(clean_message, session_id)
             if resp is not None:

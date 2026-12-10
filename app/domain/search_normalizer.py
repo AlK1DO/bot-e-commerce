@@ -8,9 +8,9 @@ import unicodedata
 COMMON_TERMS = (
     "accesorio", "almacenamiento", "armada", "armadas", "categoria",
     "caracteristicas", "completa", "computadora", "disponibilidad", "envio",
-    "garantia", "graficos", "horario", "juego", "juegos", "laptop",
+    "garantia", "grafica", "graficos", "horario", "juego", "juegos", "laptop",
     "memoria", "monitor", "mouse", "pago", "pantalla", "paqueteria",
-    "periferico", "precio", "procesador", "provincia", "recojo", "ram",
+    "periferico", "placa", "precio", "procesador", "provincia", "recojo", "ram",
     "stock", "tarjeta", "teclado", "tiene", "tienen", "tienes", "ubicacion",
     "video", "fuente", "gabinete", "auricular", "audifono",
 )
@@ -47,6 +47,13 @@ def normalize_search(value: object) -> str:
     text = re.sub(r"\bmouses?\b|\bratones?\b", "mouse", text)
     text = re.sub(r"\baudifonos?\b|\bauriculares?\b|\bheadsets?\b", "audifono", text)
     text = re.sub(r"\bperifericos\b", "periferico", text)
+    text = re.sub(r"\bmemorias\b", "memoria", text)
+    text = re.sub(r"\btarjetas\b", "tarjeta", text)
+    text = re.sub(r"\bfuentes\b", "fuente", text)
+    text = re.sub(r"\bplacas\b", "placa", text)
+    text = re.sub(r"\bgraficas\b", "grafica", text)
+    text = re.sub(r"\bpcs\b", "pc", text)
+    text = re.sub(r"\bcomputadoras\b", "computadora", text)
     return " ".join(re.findall(r"[a-z0-9]+", text))
 
 

@@ -272,17 +272,17 @@ class ConversationRepository:
                     .stream()
                 )
                 for msg in messages_ref:
-                    m = msg.to_dict()
+                    m = msg.to_dict() or {}
                     writer.writerow([
                         session_doc.id,
-                        m.get("timestamp", ""),
-                        m.get("intent", ""),
+                        m.get("timestamp") or "",
+                        m.get("intent") or "",
                         "SI" if m.get("resolved") else "NO",
-                        m.get("response_time_ms", ""),
-                        m.get("user_message", "").replace("\n", " "),
-                        m.get("assistant_message", "").replace("\n", " "),
-                        fb_rating,
-                        fb_comment.replace("\n", " "),
+                        m.get("response_time_ms") if m.get("response_time_ms") is not None else "",
+                        (m.get("user_message") or "").replace("\n", " "),
+                        (m.get("assistant_message") or "").replace("\n", " "),
+                        fb_rating if fb_rating is not None else "",
+                        (fb_comment or "").replace("\n", " "),
                     ])
 
             return output.getvalue()

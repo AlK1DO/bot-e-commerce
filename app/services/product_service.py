@@ -1,5 +1,5 @@
 from app.repositories.product_repository import ProductRepository
-from app.domain.product_filters import ProductFilters
+from app.domain.product_filters import ProductFilters, parse_number
 from app.domain.search_normalizer import matches_search
 
 
@@ -77,34 +77,9 @@ class ProductService:
         return True
 
     def _parse_price(self, value):
-        if value is None:
-            return None
-
-        if isinstance(value, (int, float)):
-            return float(value)
-
-        try:
-            cleaned = (
-                str(value)
-                .replace("S/", "")
-                .replace(",", "")
-                .strip()
-            )
-
-            return float(cleaned)
-
-        except ValueError:
-            return None
+        res = parse_number(value)
+        return float(res) if res is not None else None
 
     def _parse_stock(self, value):
-        if value is None:
-            return 0
-
-        if isinstance(value, int):
-            return value
-
-        try:
-            return int(value)
-
-        except (ValueError, TypeError):
-            return 0
+        res = parse_number(value, integer=True)
+        return int(res) if res is not None else 0
