@@ -95,9 +95,11 @@ class ChatService:
     def _catalog_unavailable_message(self) -> str:
         phone = settings.WHATSAPP_NUMBER
         display = self._format_whatsapp_display(phone)
+        wa_text = quote("Hola Eagle Gaming Perú, necesito consultar precio y stock de un producto.")
+        wa_link = f"https://wa.me/{phone}?text={wa_text}"
         return (
-            "En este momento el catálogo en tiempo real está temporalmente saturado y no puedo consultar precios o stock exactos 😅. "
-            f"Puedes volver a intentarlo en unos minutos o consultarnos directo por WhatsApp al **{display}** (`https://wa.me/{phone}`)."
+            "En este momento el catálogo en tiempo real está temporalmente saturado y no puedo consultar precios o stock exactos 😅.\n\n"
+            f"Puedes volver a intentarlo en unos minutos o escribirnos directo por WhatsApp: 📱 [Contactar al {display}]({wa_link})"
         )
 
     # ─── Helpers de síntesis LLM y WhatsApp ────────────────────────────────────
