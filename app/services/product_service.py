@@ -1,6 +1,6 @@
 from app.repositories.product_repository import ProductRepository
 from app.domain.product_filters import ProductFilters, parse_number
-from app.domain.search_normalizer import matches_search
+from app.domain.search_normalizer import matches_search, normalize_search
 
 
 class ProductService:
@@ -16,6 +16,16 @@ class ProductService:
 
         return product
 
+    @staticmethod
+    def _relevance_score(product: dict, query_terms: list[str]) -> tuple[int, int]:
+        """Prioriza coincidencias en categoría/subcategoría y al inicio del título."""
+        cat = normalize_search(product.get("categoria"))
+        subcat = normalize_search(product.get("subcategoria"))
+        title = normalize_search(product.get("titulo"))
+        cat_hits = sum(1 for t in query_terms if t in cat or t in subcat)
+        title_prefix_hits = sum(1 for t in query_terms if title.startswith(t))
+        return (-cat_hits, -title_prefix_hits)
+
     def search_products(self, filters: ProductFilters):
         products = self.repository.get_all()
 
@@ -26,6 +36,11 @@ class ProductService:
                 continue
 
             results.append(product)
+
+        if filters.texto and len(results) > 1:
+            query_terms = normalize_search(filters.texto).split()
+            if query_terms:
+                results.sort(key=lambda p: self._relevance_score(p, query_terms))
 
         return results
 

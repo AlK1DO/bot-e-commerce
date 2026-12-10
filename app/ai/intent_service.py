@@ -93,10 +93,19 @@ class IntentService:
             " ",
             text,
         )
+        # Limpiar negaciones y correcciones del cliente ("te pedi monitor no pc completa", "no quiero laptop")
+        text = re.sub(
+            r"\bno\s+(?:(?:te\s+)?(?:pedi|quiero|busco|necesito|dije|era|es)\s+)?"
+            r"(?:pc\s+completa|pc|computadora\w*|laptop\w*|combos?|eso|esa|esos|esas)\b",
+            " ",
+            text,
+        )
+        text = re.sub(r"\b(?:te|le)\s+(?:pedi|dije|pregunte|solicite)\b", " ", text)
         stopwords = {
             "hola", "por", "favor", "quiero", "quisiera", "saber", "el", "la",
-            "los", "las", "lo", "al", "a", "un", "una", "de", "del", "para", "me",
-            "puedes", "dime", "dices", "decir", "podrias", "podria",
+            "los", "las", "lo", "al", "a", "un", "una", "de", "del", "para", "me", "te",
+            "puedes", "dime", "dices", "decir", "podrias", "podria", "dame",
+            "pedi", "pedir", "dije", "pregunte", "no", "ni", "nada",
             "necesito", "necesitamos", "necesitar", "venden", "vende", "vendan",
             "mostrar", "muestra", "busco", "buscar", "buscando", "comprar",
             "precio", "precios", "cuesta", "cuanto", "vale", "costo", "tiene",
@@ -106,7 +115,8 @@ class IntentService:
             "aquel", "aquella", "mismo", "misma", "anterior", "cual", "cuales",
             "producto", "ver", "con", "sin", "sobre", "su", "sus", "mi", "tu",
             "juego", "juegos", "jugar", "gaming", "gamer",
-            "si", "ya", "pero", "solo", "solamente", "actualmente", "tambien", "pues", "bien",
+            "si", "ya", "pero", "solo", "solamente", "unicamente", "mejor",
+            "actualmente", "tambien", "pues", "bien",
             "y", "o", "e", "u",
         }
         return " ".join(word for word in text.split() if word not in stopwords)
@@ -120,9 +130,9 @@ class IntentService:
         (Intent.WARRANTY,        r"\b(garantia|garantias)\b"),
         (Intent.RECOMMENDATION,  r"\b(recomienda\w*|recomendacion\w*|aconseja\w*|presupuesto)\b|\bcual me conviene\b"),
         (Intent.PRICE,           r"\b(precio\w*|cuesta\w*|cuanto vale\w*|costo\w*)\b"),
-        (Intent.AVAILABILITY,    r"\b(stock|disponib\w*|agotad\w*|tienen|hay|queda\w*)\b"),
+        (Intent.AVAILABILITY,    r"\b(stock|disponib\w*|agotad\w*|tienen|tienes|hay|queda\w*)\b"),
         (Intent.FEATURES,        r"\b(caracteristica\w*|especificacion\w*)\b|\b(que|cuanta|cuanto)\b.*\b(ram|memoria|procesador|pantalla|almacenamiento|graficos)\b|\b(que tiene|que trae)\b"),
-        (Intent.PRODUCT_SEARCH,  r"\b(busco|buscar|buscando|muestra\w*|ver|comprar|laptop\w*|monitor\w*|teclado\w*|mouse|raton\w*|procesador\w*|memoria\w*|ssd|hdd|rtx|gtx|pc|periferico\w*|componente\w*|accesorio\w*|i[3579]|\d+(?:gb|tb|hz)|\d{4})\b"),
+        (Intent.PRODUCT_SEARCH,  r"\b(busco|buscar|buscando|muestra\w*|ver|comprar|laptop\w*|monitor\w*|teclado\w*|mouse|raton\w*|procesador\w*|memoria\w*|ram|ssd|hdd|nvme|rtx|gtx|rx|gpu\w*|tarjeta\w*|grafica\w*|fuente\w*|placa\w*|cooler\w*|gabinete\w*|audifono\w*|pc|periferico\w*|componente\w*|accesorio\w*|i[3579]|\d+(?:gb|tb|hz)|\d{4})\b"),
     )
 
     def detect_intent(self, message: str) -> Intent:

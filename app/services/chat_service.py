@@ -381,8 +381,11 @@ class ChatService:
     @staticmethod
     def _recommendation_choice(message: str) -> str | None:
         text = normalize_search(message)
-        # Si el usuario dice "no busco pc ni laptop", "no quiero laptop", etc., no asociar
-        if re.search(r"\bno\s+(?:busco|quiero|necesito|es|estoy\s+pidiendo|hablo|hablando)\b.*\b(laptop|pc|computadora)\b", text):
+        # Si el usuario dice "no busco pc ni laptop", "no pc completa", etc., no asociar
+        if re.search(
+            r"\bno\s+(?:(?:busco|quiero|necesito|pedi|es|estoy\s+pidiendo|hablo|hablando)\b.*)?\b(laptop|pc|computadora)\b",
+            text,
+        ):
             return None
         laptop = "laptop" in text
         pc = "pc" in text or "computadora" in text

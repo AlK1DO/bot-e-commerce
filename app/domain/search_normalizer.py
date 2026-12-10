@@ -54,7 +54,45 @@ def normalize_search(value: object) -> str:
     text = re.sub(r"\bgraficas\b", "grafica", text)
     text = re.sub(r"\bpcs\b", "pc", text)
     text = re.sub(r"\bcomputadoras\b", "computadora", text)
+    text = re.sub(
+        r"\b(?:tarjeta|placa)\s+(?:de\s+)?(?:video|grafica)\b|\bgpus?\b|\bgrafica\b",
+        "gpu",
+        text,
+    )
+    text = re.sub(r"\bfuente\s+de\s+poder\b|\bpsu\b", "fuente", text)
+    text = re.sub(r"\b(?:placa\s+madre|motherboards?|mainboards?)\b", "placa", text)
+    text = re.sub(r"\bdiscos?\s+solidos?\b", "ssd", text)
+    text = re.sub(r"\bdiscos?\s+duros?\b", "hdd", text)
     return " ".join(re.findall(r"[a-z0-9]+", text))
+
+
+_COMPONENT_TERMS = {
+    "monitor", "teclado", "mouse", "audifono", "procesador",
+    "gpu", "fuente", "placa", "memoria", "ram", "ssd", "hdd",
+    "nvme", "cooler", "gabinete", "case",
+}
+
+_FULL_SYSTEM_TERMS = {"pc", "pc completa", "computadora", "laptop"}
+
+
+def _is_full_system_product(product: dict) -> bool:
+    category = normalize_search(product.get("categoria"))
+    subcat = normalize_search(product.get("subcategoria"))
+    title = normalize_search(product.get("titulo"))
+    if any(
+        token in category or token in subcat
+        for token in ("pc completa", "pc gamer", "pc oficina", "pc ingenieria", "computadora", "laptop", "notebook")
+    ) or category == "pc" or subcat == "pc":
+        return True
+    if ("combo" in category or "combo" in subcat) and re.search(r"\b(pc|computadora|laptop|cpu)\b", title):
+        return True
+    return bool(
+        re.match(
+            r"^(?:pc\b|pc completa\b|computadora\b|computador\b|ordenador\b|laptop\b|notebook\b)",
+            title,
+        )
+        or re.search(r"\bpc\s+(?:gamer|completa|oficina|ingenieria)\b", title)
+    )
 
 
 def _fields_for(term: str) -> tuple[str, ...]:
@@ -68,7 +106,7 @@ def _fields_for(term: str) -> tuple[str, ...]:
         return ("almacenamiento", "titulo")
     if re.fullmatch(r"\d+hz", term):
         return ("pantalla", "titulo")
-    if term in {"laptop", "monitor", "teclado", "mouse", "audifono", "procesador", "pc"}:
+    if term in {"laptop", "monitor", "teclado", "mouse", "audifono", "procesador", "pc", "gpu", "fuente", "placa"}:
         return ("categoria", "subcategoria", "titulo")
     return ("titulo", "marca", "modelo", "categoria", "subcategoria")
 
@@ -76,6 +114,13 @@ def _fields_for(term: str) -> tuple[str, ...]:
 def matches_search(product: dict, query: str) -> bool:
     """Exige todos los términos; nunca consulta descripciones comerciales."""
     terms = re.findall(r"pc completa|(?:rtx|gtx|rx) \d{3,4}|[a-z0-9]+", normalize_search(query))
+    wants_component_only = (
+        any(term in _COMPONENT_TERMS for term in terms)
+        and not any(term in _FULL_SYSTEM_TERMS for term in terms)
+    )
+    if wants_component_only and _is_full_system_product(product):
+        return False
+
     for term in terms:
         if term == "pc completa":
             category = normalize_search(product.get("categoria"))
